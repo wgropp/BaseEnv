@@ -23,6 +23,8 @@ static int cvar_hwdesc_debug = 0;
 static int cvar_hwdesc_from_cvar = 0;   /* replaces split_debug */
 int cvar_hwdesc_addNodeName = 1;
 
+CDBGFCALLDECL;
+
 /* Routines to initialize an hwdescParms, including from the environment */
 /*@ BENV_HwdescParmInit - Initialize an 'hwdescParms' structure
 
@@ -39,6 +41,7 @@ BENV_HwdescParmInitFromEnv
 @*/
 int BENV_HwdescParmInit(hwdescParms *hwparm)
 {
+    CDBGFCALLENTER;
     hwparm->policy     = 0;
     hwparm->printMap   = 0;
     hwparm->mapname    = 0;
@@ -46,6 +49,7 @@ int BENV_HwdescParmInit(hwdescParms *hwparm)
     hwparm->nnobj      = 0;
     hwparm->nonnode    = 0;
     for (int i=0; i<4; i++) hwparm->nobjs[i] = 1;
+    CDBGFCALLEXIT;
     return 0;
 }
 
@@ -77,6 +81,7 @@ int BENV_HwdescParmUpdateFromEnv(hwdescParms *hwparm, const char *envbase)
     int valsset = 0;
     const char *envstr;
 
+    CDBGFCALLENTER;
     /* Fixme: if envbase is not null, use that instead of the cvars */
     BENV_HwdescCvarInit();
     /* We use the cvars as the way to use information in the environment
@@ -96,6 +101,7 @@ int BENV_HwdescParmUpdateFromEnv(hwdescParms *hwparm, const char *envbase)
 	valsset = 1;
     }
 
+    CDBGFCALLEXIT;
     return valsset;
 }
 
@@ -113,6 +119,7 @@ array in 'hwparms'.
 @*/
 int BENV_HwdescParmSetFromCvar(hwdescParms *hwparms)
 {
+    CDBGFCALLENTER;
     /* FIXME: Should this only set the levels that have values? */
     if (cvar_hwdesc_ppn > 0) {
 	int np;
@@ -135,6 +142,7 @@ int BENV_HwdescParmSetFromCvar(hwdescParms *hwparms)
     if (cvar_hwdesc_debug)
 	hwparms->forcedebug = 1;
 
+    CDBGFCALLEXIT;
     return 0;
 }
 
@@ -151,6 +159,7 @@ This is a local (non-collective) routine.
 @*/
 int BENV_HwdescParmPrint(FILE *fp, hwdescParms *hwparm)
 {
+    CDBGFCALLENTER;
     fprintf(fp, "\tPolicy: %s\n\
 \tnnobj: %d\n\tnobjs: ", hwparm->policy ? hwparm->policy : "<NONE>",
 	    hwparm->nnobj);
@@ -165,6 +174,7 @@ int BENV_HwdescParmPrint(FILE *fp, hwdescParms *hwparm)
 	    hwparm->printMap ? "true" : "false",
 	    hwparm->mapname ? hwparm->mapname : "<NONE>");
     fflush(fp);
+    CDBGFCALLEXIT;
     return 0;
 }
 
@@ -194,6 +204,7 @@ int BENV_HwdescCvarInit(void)
     static int wascalled=0;
     int        rc, val;
 
+    CDBGFCALLENTER;
     /* Ignore this routine if it has already been called */
     if (wascalled) return 0;
     wascalled = 1;
@@ -246,6 +257,7 @@ int BENV_HwdescCvarInit(void)
 
     BENV_GetBooleanFromEnv("BENV_HWDESC_ADDNODENAME", &cvar_hwdesc_addNodeName);
 
+    CDBGFCALLEXIT;
     return 0;
 }
 
@@ -265,6 +277,7 @@ Valid Cvar Names:
   @*/
 void BENV_HwdescCvarSet(const char *name, int value)
 {
+    CDBGFCALLENTER;
     if (strcmp(name, "ppn") == 0)
 	cvar_hwdesc_ppn         = value;
     else if (strcmp(name, "debug") == 0)
@@ -282,6 +295,7 @@ void BENV_HwdescCvarSet(const char *name, int value)
     else {
 	fprintf(stderr, "Unrecognized cvar %s\n", name); fflush(stderr);
     }
+    CDBGFCALLEXIT;
 }
 
 
@@ -292,6 +306,7 @@ Input Parameter:
 @*/
 void BENV_HwdescCvarPrint(FILE *fp)
 {
+    CDBGFCALLENTER;
     fprintf(fp, "cvar_hwdesc_\n\
 \tppn: %d\n\
 \tspn: %d\n\
@@ -306,5 +321,6 @@ void BENV_HwdescCvarPrint(FILE *fp)
 	    cvar_hwdesc_from_cvar ? "true" : "false",
 	    cvar_hwdesc_addNodeName ? "true" : "false" );
     fflush(fp);
+    CDBGFCALLEXIT;
 }
 
