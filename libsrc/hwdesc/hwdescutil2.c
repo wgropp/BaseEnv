@@ -29,6 +29,7 @@ static void hwdescObjInit(hwdescObjInfo *objinfo);
 static void settopobject(MPI_Comm comm, hwdescObjInfo *objinfo,
 			 hwdescMPIInfo *collinfo, hwdescConfigSrc csrc,
 			 hwdescAssignSrc asrc);
+static hwdescParms *getParmsFromEnv(void);
 
 /* Create and free hwdesc structures */
 
@@ -576,14 +577,18 @@ int BENV_HwdescGetDescGeneral(MPI_Comm comm, int flags, hwdescParms *parms,
 {
     hwdescCtx *hwcnew=0;
     int nodelevel, isexact, rc=0;
+    int freeparms=0;
 
     CDBGFCALLENTER;
     CDBGV(GETDESC,BASIC,"Starting GetDescGeneral with flags %d\n", flags);
 
-    /* Requires non-null parms */
+    /* If parms is null, create one using environment variables. May
+       be empty */
     if (!parms) {
-	fprintf(stderr, "HwdescGetDescGeneral: parms is null!\n");
-	return -1;
+	parms = getParmsFromEnv();
+	CDBGCMD(GETDESC,BASIC,{printf("Created and hwdescParm:\n");
+		BENV_HwdescParmPrint(stdout, parms);});
+	freeparms = 1;
     }
 
     /* Mask the flags */
@@ -656,6 +661,10 @@ int BENV_HwdescGetDescGeneral(MPI_Comm comm, int flags, hwdescParms *parms,
 	    rc = BENV_HwdescNodeSetCollinfo(comm, hwcnew);
     }
 
+    /* If we created a new parms above, free it here */
+    if (freeparms) {
+	free(parms);
+    }
     CDBG(GETDESC,BASIC,"Return from GetDescGeneral");
     *hwc = hwcnew;
     CDBGFCALLEXIT;
@@ -1477,4 +1486,16 @@ int BENV_HwdescGetDescFromComm(MPI_Comm comm, hwdescCtx **hwc)
         return 0;
     }
     return 1;
+}
+
+static hwdescParms *getParmsFromEnv(void)
+{
+    hwdescParms *hwparms=0;
+
+    hwparms = (hwdescParms *)malloc(sizeof(hwdescParms));
+    if (!hwparms) {}
+    BENV_HwdescParmInit(hwparms);
+    BENV_HwdescParmUpdateFromEnv(hwparms, "");
+
+    return hwparms;
 }
