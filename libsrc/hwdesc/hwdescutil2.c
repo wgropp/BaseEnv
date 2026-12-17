@@ -29,6 +29,9 @@ static void hwdescObjInit(hwdescObjInfo *objinfo);
 static void settopobject(MPI_Comm comm, hwdescObjInfo *objinfo,
 			 hwdescMPIInfo *collinfo, hwdescConfigSrc csrc,
 			 hwdescAssignSrc asrc);
+static hwdescParms *getParmsFromEnv(void);
+static int checkhwctx(hwdescCtx *hwc, int expectempty);
+static hwdescKind mpidescstrToKind(const char *str);
 
 /* Create and free hwdesc structures */
 
@@ -41,7 +44,8 @@ Notes:
 This creates an empty structure - there is no hardware information included.
 That needs to be added by other routines, such as 'BENV_HwdescGetDescGeneral'.
 'nlevels' provides a maximum number of levels. The actual number of levels
-will be set by the routines that fill in the details.
+will be set by the routines that fill in the details. Five levels are
+sufficient for most cases.
 
 Return Value:
 Pointer to an 'hwdescCtx'. Null on failure.
@@ -80,15 +84,6 @@ hwdescCtx *BENV_HwdescCreateCtx(int nlevels)
     // Initialize all elements
     for (i=0; i<nlevels; i++) {
 	hwdescMPIInit(&nctx->collinfo[i]);
-#if 0
-	nctx->collinfo[i].objcomm = MPI_COMM_NULL;
-	nctx->collinfo[i].leadersInParent = 0;
-	nctx->collinfo[i].descstr = 0;
-	nctx->collinfo[i].nSiblings = 0;
-	nctx->collinfo[i].allsizeone = 0;
-	nctx->collinfo[i].siblingNum = -1;
-#endif
-
 	hwdescObjInit(&nctx->objinfo[i]);
     }
 
@@ -172,7 +167,7 @@ in the output from this routine.
   @*/
 int BENV_HwdescGetDescFromMPI(MPI_Comm comm, hwdescCtx *hwc)
 {
-    int hwlevel = 0;
+    int hwlevel = 0, rc;
     hwdescMPIInfo *mpiinfo;
     hwdescObjInfo *objinfo;
 
@@ -180,23 +175,14 @@ int BENV_HwdescGetDescFromMPI(MPI_Comm comm, hwdescCtx *hwc)
     CDBGV(GETDESC,BASIC,"Start HwdescGetDescFromMPI with comm %ld\n",
 	  (long)comm);
 
-    // Confirm available space
-    if (hwc->nAllocated <= 2) {
+    rc = checkhwctx(hwc, 1);
+    if (rc) {
+	CDBGFCALLEXIT;
+	return rc;
     }
-
-    if (hwc->nlevel != 0) {
-	// Expect an empty context
-    }
-
+    // checkhwctx ensures both of these are non-null
     mpiinfo = hwc->collinfo;
-    if (mpiinfo == 0) {
-	// Error and return?
-    }
-
     objinfo = hwc->objinfo;
-    if (objinfo == 0) {
-	// Error and return?
-    }
 
     // Set the top entry as comm
     hwdescMPIInit(&mpiinfo[0]);
@@ -208,7 +194,7 @@ int BENV_HwdescGetDescFromMPI(MPI_Comm comm, hwdescCtx *hwc)
     while (mpiinfo[hwlevel].objcomm != MPI_COMM_NULL) {
 	int      lrank;
 
-	CDBGV(GETDESC,DETAIL,"While hw[%d]...\n", hwlevel);
+	CDBGV(GETDESC,DETAIL,"While hw[%d].objcomm not null...\n", hwlevel);
 	/* Get the number of distinct communicators at this level. This is
 	   the number of processes that have rank 0 in a communicator at this
 	   level.
@@ -226,7 +212,15 @@ int BENV_HwdescGetDescFromMPI(MPI_Comm comm, hwdescCtx *hwc)
 				     mpiinfo[hwlevel].objcomm,
 				     &objinfo[hwlevel],
 				     &mpiinfo[hwlevel]);
-	    CDBGV(GETDESC,DETAIL,"leaders for level %d\n", hwlevel);
+	    CDBGV(GETDESC,DETAIL,"Found leaders for level %d\n", hwlevel);
+	    /* Determine the object kind from the descstr if not already set */
+	    /* TODO */
+	    if (objinfo[hwlevel].kind == 0 && mpiinfo[hwlevel].descstr) {
+		objinfo[hwlevel].kind =
+		    mpidescstrToKind(mpiinfo[hwlevel].descstr);
+	    }
+	    objinfo[hwlevel].csrc = BENV_HWDESC_CONFIG_MPI4;
+	    objinfo[hwlevel].asrc = BENV_HWDESC_ASSIGN_MPI4;
 	}
 
 	CDBGV(GETDESC,BASIC,"Running split comm at level %d\n", hwlevel);
@@ -235,10 +229,14 @@ int BENV_HwdescGetDescFromMPI(MPI_Comm comm, hwdescCtx *hwc)
 				 &mpiinfo[hwlevel+1].descstr,
 				 &mpiinfo[hwlevel+1].objcomm);
 	if (mpiinfo[hwlevel+1].objcomm == MPI_COMM_NULL) {
-	    CDBG(GETDESC,BASIC,"Split returned MPI_COMM_NULL");
+	    CDBGV(GETDESC,BASIC,"Split returned MPI_COMM_NULL at level %d\n",
+		hwlevel);
 	}
-	hwlevel ++;
-
+	else {
+	    CDBGV(GETDESC,BASIC,"Split returned new comm at level %d\n",
+		  hwlevel);
+	}
+	hwlevel++;
 	if (hwlevel >= hwc->nAllocated) {
 	    BENV_ERRMSGV("Too many levels in hardware description");
 	    return 1;
@@ -254,8 +252,8 @@ int BENV_HwdescGetDescFromMPI(MPI_Comm comm, hwdescCtx *hwc)
 	hwc->source = strdup("From MPI (but no split possible)");
     }
 
-    CDBGV(GETDESC,BASIC,"hwlevel = %d\n", hwlevel);
-    CDBG(GETDESC,BASIC,"Exiting HwdescGetDescFromMPI");
+    CDBGV(GETDESC,BASIC,"Exiting HwdescGetDescFromMPI with hwc->nlevel = %d\n",
+	  hwc->nlevel);
     CDBGFCALLEXIT;
     return 0;
 }
@@ -273,30 +271,27 @@ Input/Output Parameters:
 .N returnvalue
 
 Notes:
- This routine uses the 'MPI_COMM_TYPE_SHARED' split type to determine a two-level hierarchy of processes, with 'comm' as the top level and the communicator from 'MPI_Comm_split_type' with that type providing the second level.
+ This routine uses the 'MPI_COMM_TYPE_SHARED' split type to determine a
+ two-level hierarchy of processes, with 'comm' as the top level and the
+ communicator from 'MPI_Comm_split_type' with that type providing the second
+ level.
   @*/
 int BENV_HwdescGetDescFromShared(MPI_Comm comm, hwdescCtx *hwc)
 {
+    int rc;
     hwdescMPIInfo *mpiinfo;
     hwdescObjInfo *objinfo;
 
     CDBGFCALLENTER;
-    // Confirm available space
-    if (hwc->nAllocated <= 2) {
-    }
 
-    if (hwc->nlevel != 0) {
-	// Expect an empty context
+    rc = checkhwctx(hwc, 1);
+    if (rc) {
+	CDBGFCALLEXIT;
+	return rc;
     }
-
+    // checkhwctx ensures both of these are non-null
     mpiinfo = hwc->collinfo;
-    if (mpiinfo == 0) {
-	// Error and return?
-    }
     objinfo = hwc->objinfo;
-    if (objinfo == 0) {
-	// Error and return?
-    }
 
     hwdescMPIInit(&mpiinfo[0]);
     hwdescObjInit(&objinfo[0]);
@@ -308,7 +303,10 @@ int BENV_HwdescGetDescFromShared(MPI_Comm comm, hwdescCtx *hwc)
 			MPI_INFO_NULL, &mpiinfo[1].objcomm);
     /* We use node here because this is a common result and this matches
        expectations for other codes */
-    mpiinfo[1].descstr = strdup("node");
+    mpiinfo[1].descstr = strdup("Node");
+    objinfo[1].kind    = BENV_HWDESC_NODE;
+    objinfo[1].csrc    = BENV_HWDESC_CONFIG_MPI_SHARED;
+    objinfo[1].asrc    = BENV_HWDESC_ASSIGN_MPI_SHARED;
 
     BENVi_FindLeadersInSplit(comm, mpiinfo[1].objcomm,
 			     &objinfo[1], &mpiinfo[1]);
@@ -349,7 +347,8 @@ Input Parameters:
 . nnobj - Number of defined objects - e.g., 'nobjs[0]' to 'nobjs[nnobj-1]'
   are valid. Must be less than 4.
 - nobjs - There are 'nobjs[0]' nodes, 'nobjs[1]' sockets on each node,
- 'nobjs[2]' NUMA regions in each socket, and 'nobjs[3]' cores.
+ 'nobjs[2]' NUMA regions in each socket, and 'nobjs[3]' cores in each NUMA
+ region.
 
 Input/Output Parameters:
 . hwc - Pointer to hwdescCtx describing the hardware hierarchy
@@ -372,10 +371,9 @@ int BENV_HwdescGetDescFromPolicy(MPI_Comm comm, const char *policy,
 				 int np, int rank, int nnobj,
 				 const int nobjs[], hwdescCtx *hwc)
 {
-//    static const char *hwdescstr[4] = { "Node", "Socket", "NUMA", "Core" };
     static const hwdescKind kinds[4] = {BENV_HWDESC_NODE, BENV_HWDESC_SOCKET,
 					BENV_HWDESC_NUMA, BENV_HWDESC_CORE };
-    int           loc, nl, defblock;
+    int           loc, nl, defblock, rc;
     hwdescMPIInfo *mpiinfo;
     hwdescObjInfo *objinfo;
 
@@ -386,23 +384,14 @@ int BENV_HwdescGetDescFromPolicy(MPI_Comm comm, const char *policy,
 
     CDBG(GETDESC,BASIC,"Starting GetDescFromPolicy");
 
-    // Confirm available space
-    if (hwc->nAllocated <= 2) {
+    rc = checkhwctx(hwc, 1);
+    if (rc) {
+	CDBGFCALLEXIT;
+	return rc;
     }
-
-    if (hwc->nlevel != 0) {
-	// Expect an empty context
-        fprintf(stderr, "FromPolicy hwc->nlevel=%d\n", hwc->nlevel);
-    }
-
+    // checkhwctx ensures both of these are non-null
     mpiinfo = hwc->collinfo;
-    if (mpiinfo == 0) {
-	// Error and return?
-    }
     objinfo = hwc->objinfo;
-    if (objinfo == 0) {
-	// Error and return?
-    }
 
     hwdescMPIInit(&mpiinfo[0]);
     hwdescObjInit(&objinfo[0]);
@@ -413,7 +402,7 @@ int BENV_HwdescGetDescFromPolicy(MPI_Comm comm, const char *policy,
 
     loc = 0;
     for (nl=0; nl<nnobj && policy[loc]; nl++) {
-	int bs, rc, objidx, rankinobj, prevloc;
+	int bs, objidx, rankinobj, prevloc;
 
 	/* Set the default block size based on the number of available
 	   processes and objects at this level */
@@ -455,8 +444,6 @@ int BENV_HwdescGetDescFromPolicy(MPI_Comm comm, const char *policy,
 	hwdescMPIInit(&mpiinfo[nl+1]); //???
 	hwdescObjInit(&objinfo[nl+1]);
 	MPI_Comm_split(mpiinfo[nl].objcomm, objidx, rankinobj, &mpiinfo[nl+1].objcomm);
-//	mpiinfo[nl+1].nSiblings       = nobjs[nl];
-//	mpiinfo[nl+1].siblingNum      = objidx;
 	mpiinfo[nl+1].leadersInParent = 0;
 	mpiinfo[nl+1].allsizeone      = 0;
 	objinfo[nl+1].kind            = kinds[nl];
@@ -576,14 +563,18 @@ int BENV_HwdescGetDescGeneral(MPI_Comm comm, int flags, hwdescParms *parms,
 {
     hwdescCtx *hwcnew=0;
     int nodelevel, isexact, rc=0;
+    int freeparms=0;
 
     CDBGFCALLENTER;
     CDBGV(GETDESC,BASIC,"Starting GetDescGeneral with flags %d\n", flags);
 
-    /* Requires non-null parms */
+    /* If parms is null, create one using environment variables. May
+       be empty */
     if (!parms) {
-	fprintf(stderr, "HwdescGetDescGeneral: parms is null!\n");
-	return -1;
+	parms = getParmsFromEnv();
+	CDBGCMD(GETDESC,BASIC,{printf("Created an hwdescParm:\n");
+		BENV_HwdescParmPrint(stdout, parms);});
+	freeparms = 1;
     }
 
     /* Mask the flags */
@@ -656,6 +647,10 @@ int BENV_HwdescGetDescGeneral(MPI_Comm comm, int flags, hwdescParms *parms,
 	    rc = BENV_HwdescNodeSetCollinfo(comm, hwcnew);
     }
 
+    /* If we created a new parms above, free it here */
+    if (freeparms) {
+	free(parms);
+    }
     CDBG(GETDESC,BASIC,"Return from GetDescGeneral");
     *hwc = hwcnew;
     CDBGFCALLEXIT;
@@ -810,8 +805,6 @@ static void hwdescObjInit(hwdescObjInfo *objinfo)
 {
     objinfo->nobj       = 0;
     objinfo->objidx     = -1;
-    objinfo->nodenobj   = 0;
-    objinfo->nodeobjidx = -1;
     objinfo->rawnobj    = 0;
     objinfo->rawobjidx  = -1;
     objinfo->kind       = 0;
@@ -998,7 +991,7 @@ int BENVi_FindLeadersInSplit(MPI_Comm pcomm, MPI_Comm comm,
     MPI_Comm_rank(comm, &lrank);
     is_lead = lrank == 0;
     CDBGV(GETDESC,ALL,"find leaders; is_lead=%d\n", is_lead);
-// Why is this different from nobjs???
+    // Why is this different from nobjs???
     MPI_Allreduce(&is_lead, &mpiinfo->nSiblings, 1, MPI_INT,
 		  MPI_SUM, pcomm);
     CDBGV(GETDESC,ALL,"Number of distinct comms is %d\n", mpiinfo->nSiblings);
@@ -1101,7 +1094,7 @@ int BENVi_FindLeadersInSplit(MPI_Comm pcomm, MPI_Comm comm,
 /*@ BENV_HwdescFindObject - Find the index of an object in a hardware description
 
 Input Parameters:
-+. hwc - An hwdescCtx for the process
++ hwc - An hwdescCtx for the process
 - kind - The kind of object to find
 
 Output Parameters:
@@ -1405,8 +1398,8 @@ static void settopobject(MPI_Comm comm, hwdescObjInfo *objinfo,
 			 hwdescAssignSrc asrc)
 {
     // Need to get the MPI info.
-    collinfo[0].objcomm = comm;
-    collinfo[0].nSiblings = 1;
+    collinfo[0].objcomm    = comm;
+    collinfo[0].nSiblings  = 1;
     collinfo[0].siblingNum = 0;
     /* Try to get the communicator name as the description. */
     BENVi_GetCommName(comm, "Top level communicator", &collinfo[0].descstr);
@@ -1415,6 +1408,7 @@ static void settopobject(MPI_Comm comm, hwdescObjInfo *objinfo,
     objinfo[0].objidx = 0;
     objinfo[0].csrc   = csrc;
     objinfo[0].asrc   = asrc;
+    objinfo[0].kind   = BENV_HWDESC_JOB;
 }
 
 
@@ -1435,8 +1429,8 @@ static int hwdescDelFn(MPI_Comm comm, int keyval, void *attr, void *estate)
 /*@ BENV_HwdescSaveDescToComm - Attached an hwdesdCtx to a communicator
 
 Input Parameters:
-. comm - Communicator
-. hwc - 'hwdescCtx' to attach to 'comm'
++ comm - Communicator
+- hwc - 'hwdescCtx' to attach to 'comm'
 
 .N returnvalue
 @*/
@@ -1462,7 +1456,7 @@ Output Parameter:
 Return Value:
 Returns 0 if an 'hwdescCtx' was found on 'comm' and returned, 1 if there is
 no such 'hwdescCtx' (including no attribute keyval for the 'hwdescCtx', and
--1 on other errors.
+\-1 on other errors.
 @*/
 int BENV_HwdescGetDescFromComm(MPI_Comm comm, hwdescCtx **hwc)
 {
@@ -1477,4 +1471,104 @@ int BENV_HwdescGetDescFromComm(MPI_Comm comm, hwdescCtx **hwc)
         return 0;
     }
     return 1;
+}
+
+static hwdescParms *getParmsFromEnv(void)
+{
+    hwdescParms *hwparms=0;
+
+    hwparms = (hwdescParms *)malloc(sizeof(hwdescParms));
+    if (!hwparms) {
+	BENVi_MallocErr("internal parms creating", 1, "hwdescParms");
+	return 0;
+    }
+    BENV_HwdescParmInit(hwparms);
+    BENV_HwdescParmUpdateFromEnv(hwparms, "");
+
+    return hwparms;
+}
+
+/* Common test for valid hwdescctx. Return 0 on success, > 0 if an error
+   is detected */
+static int checkhwctx(hwdescCtx *hwc, int expectempty)
+{
+    int rc = 0;
+    if (!hwc) {
+	fprintf(stderr, "hwdescCtx is NULL!\n");
+	return 1;
+    }
+    // Confirm available space
+    if (hwc->nAllocated <= 2) {
+	fprintf(stderr, "Insufficient space in hwdescCtx, only %d allocated\n",
+		hwc->nAllocated);
+	rc++;
+    }
+
+    // Expect an empty context
+    if (expectempty && hwc->nlevel != 0) {
+	fprintf(stderr, "hwdescCtx has %d levels in used; expected 0 (empty)\n",
+		hwc->nlevel);
+	rc++;
+    }
+
+    // Check collinfo (collective info) and objinfo (object info) fields
+    if (hwc->collinfo == 0) {
+	fprintf(stderr, "hwdescCtx has a NULL collinfo field!\n");
+	rc++;
+    }
+
+    if (hwc->objinfo == 0) {
+	fprintf(stderr, "hwdescCtx has a NULL objinfo field!\n");
+	rc++;
+    }
+
+    return rc;
+}
+
+
+static int cvar_benv_hwdesc_print_unknown_desc=1;
+typedef struct {
+    const char *subname;
+    hwdescKind kind;
+} strtokindmap;
+/* Attempt to convert an MPI description string to a recognized kind.
+ This is difficult because there are no standards for the MPI description
+ name. This code looks for several names within the full string, taking the
+ first one found. It is expected that this routine will need to be updated
+ as MPI implementations evolve */
+static hwdescKind mpidescstrToKind(const char *str)
+{
+    char *cmpstr;
+    int  i, strl;
+    strtokindmap map[] = { { "node", BENV_HWDESC_NODE },
+			   { "package", BENV_HWDESC_SOCKET },
+			   { "socket", BENV_HWDESC_SOCKET },
+			   { "numa", BENV_HWDESC_NUMA },
+			   { "core", BENV_HWDESC_CORE },
+			   { 0, 0 } };
+
+    /* Make a lower-case only version of str */
+    strl = strlen(str);
+    cmpstr = (char *)malloc(strl+1);
+    for (i=0; i<strl; i++) {
+	cmpstr[i] = tolower(str[i]);
+    }
+    cmpstr[strl] = 0;
+
+    /* Look for common names */
+    for (i=0; map[i].subname; i++) {
+	if (strstr(cmpstr, map[i].subname)) {
+	    free(cmpstr);
+	    return map[i].kind;
+	}
+    }
+    /* Optional output of unhandled string */
+    if (cvar_benv_hwdesc_print_unknown_desc) {
+	fprintf(stderr, "MPI split description %s does not match known names\n",
+		str);
+	fflush(stderr);
+    }
+
+    free(cmpstr);
+    return BENV_HWDESC_OTHER;
 }

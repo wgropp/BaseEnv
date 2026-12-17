@@ -184,10 +184,8 @@ void addnode(hwdescCtx *hwc)
 {
     hwc->objinfo[0].nobj             = 1;
     hwc->objinfo[0].objidx           = 0;
-    hwc->objinfo[0].nodenobj         = 1;
-    hwc->objinfo[0].nodeobjidx       = 0;
     hwc->objinfo[0].kind             = BENV_HWDESC_NODE;
-//    hwc->objinfo[0].csrc            = 
+//   hwc->objinfo[0].csrc            =
 //   hwc->objinfo[0].asrc            =
     hwc->objinfo[0].othersrc         = NULL;
     hwc->collinfo[0].objcomm         = MPI_COMM_WORLD;
@@ -206,7 +204,6 @@ void clearassign(hwdescCtx *hwc)
     for (i=1; i<hwc->nlevel; i++) {
 	hwc->objinfo[i].asrc = BENV_HWDESC_ASSIGN_UNKNOWN;
 	hwc->objinfo[i].objidx = -1;
-	hwc->objinfo[i].nodeobjidx = -1;
     }
 }
 
@@ -327,10 +324,9 @@ void printconfig(hwdescCtx *hwc)
     //    printf("nvalid = %d, hwc->nlevel = %d\n", nvalid, hwc->nlevel);
     for (i=0; i<nvalid; i++) {
 	BENV_CollPrintFmt(stdout, MPI_COMM_WORLD, 0,
-			  "%d: %s (count) %d %d %d\n", i,
+			  "%d: %s (count) %d %d\n", i,
 			  BENV_HwdescKindStr(hwc->objinfo[i].kind),
-			  hwc->objinfo[i].nodenobj, hwc->objinfo[i].nobj,
-			  hwc->objinfo[i].rawnobj);
+			  hwc->objinfo[i].nobj, hwc->objinfo[i].rawnobj);
     }
 }
 void printassign(hwdescCtx *hwc)
@@ -348,10 +344,9 @@ void printassign(hwdescCtx *hwc)
     }
     for (i=0; i<nvalid; i++) {
 	BENV_CollPrintFmt(stdout, MPI_COMM_WORLD, 0,
-			  "%d: %s (idx) %d %d %d\n", i,
+			  "%d: %s (idx) %d %d\n", i,
 			  BENV_HwdescKindStr(hwc->objinfo[i].kind),
-			  hwc->objinfo[i].nodeobjidx, hwc->objinfo[i].objidx,
-			  hwc->objinfo[i].rawobjidx);
+			  hwc->objinfo[i].objidx, hwc->objinfo[i].rawobjidx);
 	fflush(stdout);
     }
 }

@@ -1,0 +1,20 @@
+#!/bin/bash
+#SBATCH --mem=16g
+#SBATCH --nodes=1
+#SBATCH --ntasks-per-node=3  # 3 per node
+#SBATCH --cpus-per-task=1    # <- match to OMP_NUM_THREADS
+#SBATCH --partition=cpu      # <- or one of: cpu gpuA100x4 gpuA40x4 gpuA100x8 gpuMI100x8
+#SBATCH --account=bbkf-delta-cpu
+#SBATCH --job-name=hwloctest
+# For debugging, only needs a short amount of time
+#SBATCH --time=00:05:00      # hh:mm:ss for the job
+### GPU options ###
+##SBATCH --gpus-per-node=0
+##SBATCH --gpu-bind=none     # <- or closest
+
+module list  # job documentation and metadata
+echo "job is starting on `hostname`"
+# Use -l to label output (needed for debugging)
+srun -l ./hwloctest  > hwloctest-out1.txt
+date
+

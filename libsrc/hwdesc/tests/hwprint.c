@@ -22,10 +22,6 @@ int main(int argc, char **argv)
     const char *policy;
 
     MPI_Init(&argc, &argv);
-/*
-    BENV_HwdescCvarSet("debug", 1);
-    BENV_HwdescCvarSet("debugrank", MPI_ANY_SOURCE);
-*/
     MPI_Comm_size(MPI_COMM_WORLD, &wsize);
     MPI_Comm_rank(MPI_COMM_WORLD, &wrank);
 
@@ -69,13 +65,6 @@ int main(int argc, char **argv)
     /* First, each process prints its hw to check that it was constructed
        properly */
     BENV_SeqBegin(MPI_COMM_WORLD);
-#if 0
-    for (int i=0; i<hwc->hwlevel; i++) {
-	printf("Comm = %ld, desc=%s\n", (long)hw[i].comm, hw[i].descstr);
-	printf("nDistinct = %d and idx = %d\n", hw[i].nDistinct, hw[i].idx);
-    }
-    fflush(stdout);
-#endif
     printf("hw for rank %d\n", wrank);
     BENV_HwdescPrintLocal(stdout, hwc, "");
     fflush(stdout);

@@ -60,8 +60,6 @@ int BENV_HwdescArg(int argc, char **argv, int *argcnt, const char *prefix,
 	  prefix, argv[*argcnt]);
     rc = BENV_HwdescArgDebug(argc, argv, argcnt, prefix);
     if (rc) return rc;
-    rc = BENVi_HwdescNodeArgDebug(argc, argv, argcnt, prefix);
-    if (rc) return rc;
 
     rc = BENV_HwdescArgCore(argc, argv, argcnt, prefix, &parms->printMap,
 			    &parms->mapname);
@@ -173,6 +171,8 @@ Input Parameters:
 + fp - File pointer for output
 . prefix - Prefix for arguments
 - flags - Used to indicate which hwdesc args to provide usage. -1 for all
+
+.N returnvalue
 
 Notes:
 The values for flags include\:
@@ -481,11 +481,8 @@ int BENV_HwdescArgDebug(int argc, char **argv, int *argcnt,
     }
     if (rc == 0)
 	rc = BENV_UtilIntListArgDebug(argc, argv, argcnt, prefix);
-#if 0
-    /* FIXME: Do we need this? */
     if (rc == 0)
 	rc = BENVi_HwdescNodeArgDebug(argc, argv, argcnt, prefix);
-#endif
 
     CDBGV(ARGV,BASIC,"Ending HwdescArgDebug rc=%d\n", rc);
     return rc;
@@ -534,7 +531,7 @@ static void printusagermflag(FILE *fp, const char *prefix)
     else        p = "";
 
     fprintf(fp, "\
-%s%s name - Remove name from methods available in BENV_HwdescGetDescGeneral\n\
+ %s%s name - Remove name from methods available in BENV_HwdescGetDescGeneral\n\
             name may be one of ", p, arg_rmflag);
     fprintf(fp, ", %s", knownflags[0].name);
     for (i=1; knownflags[i].name; i++) {

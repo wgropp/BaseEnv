@@ -1,6 +1,6 @@
 check_PROGRAMS = scheddecode nodectest hwprint hwdebug ninfo2 tpolicy ptest2 \
 	gentest genwnode cvartest ninfo3 ninfopolicy
-
+EXTRA_PROGRAMS = hwloctest hwctest
 scheddecode_SOURCES = scheddecode.c
 nodectest_SOURCES = nodectest.c
 hwprint_SOURCES = hwprint.c
@@ -13,6 +13,9 @@ ptest2_SOURCES = ptest2.c
 gentest_SOURCES = gentest.c
 genwnode_SOURCES = genwnode.c
 cvartest_SOURCES = cvartest.c
+hwloctest_SOURCES = hwloctest.c
+hwloctest_CPPFLAGS = -DUSE_MPI
+hwctest_SOURCES = hwctest.c
 AM_CPPFLAGS = -I../../../include
 LDADD = ../../../libbenv.la
 hwdebug_CPPFLAGS = -I..

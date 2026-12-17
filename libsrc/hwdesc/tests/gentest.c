@@ -15,7 +15,7 @@ int main(int argc, char **argv)
 {
     hwdescParms parms;
     hwdescCtx *hwc;
-    int i, np = 128, rc, wrank, wsize;
+    int i, rc, wrank, wsize;
     int doThreeObjTest=0;
 
     MPI_Init(&argc, &argv);
@@ -29,7 +29,7 @@ int main(int argc, char **argv)
     parms.nobjs[0]   = 1;
     parms.nobjs[1]   = 2;
     parms.nobjs[2]   = 4;   /*numa regions */
-    parms.nobjs[3]   = 32;  /* 32 cores on a chip */
+    parms.nobjs[3]   = 8;   /* 32 cores on a chip, 8 per NUMA */
     parms.forcedebug = 0;
     parms.printMap   = 0;
     parms.mapname    = 0;

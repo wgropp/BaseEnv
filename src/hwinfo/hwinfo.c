@@ -27,10 +27,13 @@ int verbose=0;
 Command Line Options:
 + -perrank - Provide additional output for each rank. See below
 . -o fname - Send output to this filename instead of 'stdout'
-. -hw-name n - Standard hwdesc options, with prefix '-hw'. These include
+. -hw\-name n - Standard hwdesc options, with prefix '-hw'. These include
  '-hw-numnodes n' and '-hw-schedpolicy string'. See 'BENV_HwdescArg' for
  the full list
-- -v - Enable debugging
+. -v - Enable debugging
+- -usage - Provide information on command line options
+
+.N hwdesoptions
 
   Notes:
   The output is written to 'stdout' by default and includes the MPI
@@ -131,27 +134,9 @@ int main(int argc, char *argv[])
     }
 
     /* Try all methods to get the hw info */
+    /* FIXME: See smptest for debug option */
     BENV_HwdescGetDescGeneral(MPI_COMM_WORLD, BENV_HWDESC_USE_ALL, &parms,
 			      &hwc);
-
-#if 0
-    {
-	int wsize;
-	MPI_Comm_size(MPI_COMM_WORLD, &wsize);
-	int nobjs[2];
-	const char *policy = getenv("SLURM_ASSIGNMENT_POLICY");
-	/* Could create a routine to determine the number of nodes
-	   using COMM_TYPE_SHARED */
-	nobjs[0] = 6; /* nodes */ /* use -1 for "get from type shared? */
-	/* Get sockets and policy from environment:
-	   BENV_HWDESC_SOCKETSPERNODE . Can use other env for other hw
-	   characteristics (allow ..._SPN for sockets-per-node?) */
-	nobjs[1] = 2; /* sockets */
-	/* This routine isn't ready... */
-	BENV_HwdescGetLocalFromPolicy(policy, wsize, wrank, nobjs,
-				      nobjs, hwdesc, hwdescLen, &hwlevel);
-    }
-#endif
 
     if (outperrank) {
 	const char *fname;
@@ -169,13 +154,8 @@ int main(int argc, char *argv[])
 	    BENV_PrintIntTuple(fp, nlevels, coords, 0);
 	    fputs(" in ", fp);
 	    BENV_PrintIntTuple(fp, nlevels, sizes, 1);
-#ifdef USE_ODL
-	    fprintf(fp, "\t%d and %d\n", wrank,
-		    BENV_HwdescNodefirst(nlevels, coords, sizes, 0));
-#else
 	    fprintf(fp, "\t%d and %d\n", wrank,
 		    BENV_ArrayComputeOffset(nlevels, coords, sizes, 0));
-#endif
 	}
 	fclose(fp);
 	free((void *)fname);
@@ -194,6 +174,8 @@ int main(int argc, char *argv[])
 	fclose(outfp);
     }
 
+    BENV_HwdescFreeCtx(hwc);
+
     MPI_Finalize();
 
     return 0;
@@ -208,6 +190,7 @@ hwinfo - provide information about the hardware on which the program is\n\
  Command line arguments:\n\
  -perrank - output data to separate files for each rank\n\
  -o name - output file name\n\
- -v - verbose mode\n");
+ -v - verbose mode\n\
+ -usage - output this message\n");
     BENV_HwdescArgPrintUsage(stderr, "-hw", -1);
 }

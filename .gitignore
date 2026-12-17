@@ -78,6 +78,7 @@ src/hwinfo/hwinfo
 src/iotest/pio
 src/mpiexamples/ctestinput
 src/mpiexamples/meshio
+src/mpiexamples/stencil/stencil-cart-p2p
 src/mpivars/mpivars
 src/pingpong/pingpong
 src/pingpong/vectest

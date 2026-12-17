@@ -1,89 +1,19 @@
 #ifndef HWDESC_H_INCLUDED
 #define HWDESC_H_INCLUDED 1
 
-/* Temporary replacement for hwdesc public types and routines */
-
-/* HW description (hwdesc/hwdescutil2.c) */
-/* This is a distributed data structure for each process that identifies
-   the process in a hierarchy of communicators, and provides information
-   for communicating with the sibling communicators at each level.
-   There is an hwdescCtx that containing pointers to arrays with all of the
-   information.
-
-   A typical description is:
-   hwc.nlevel                     = 3
-   hwc.nAllocated                 = 10
-   hwc.objinfo[0].nobj            = 1
-   hwc.objinfo[0].objidx          = 0
-   hwc.objinfo[0].kind            = BENV_HWDESC_JOB
-   hwc.objinfo[0].csrc            =
-   hwc.objinfo[0].asrc            =
-   hwc.objinfo[0].othersrc        = NULL
-   hwc.mpiinfo[0].objcomm         = MPI_COMM_WORLD
-   hwc.mpiinfo[0].nSiblings       = 1
-   hwc.mpiinfo[0].rankInParent    = 0
-   hwc.mpiinfo[0].siblingNum      = 0
-   hwc.mpiinfo[0].leadersInParent = NULL
-   hwc.mpiinfo[0].descstr         = "COMM WORLD"
-
-   hwc.objinfo[1].nobj            = number of nodes
-   hwc.objinfo[1].objidx          = number of this node (node of calling
-                                    process)
-   hwc.objinfo[1].kind            = BENV_HWDESC_NODE
-   hwc.objinfo[1].csrc            =
-   hwc.objinfo[1].asrc            =
-   hwc.objinfo[1].othersrc        = NULL
-   hwc.mpiinfo[1].objcomm         = Result from split COMM_TYPE_SHARED or
-                                    unguided from comm
-   hwc.mpiinfo[1].nSiblings       = number of nodes (use objinfo.nobj)
-   hwc.mpiinfo[1].rankInParent    = number of this node (node of calling
-                                    process) (use objinfo.objidx)
-   hwc.mpiinfo[1].siblingNum      = 0 (what is this?? how is this different
-                                    than objidx??)
-   hwc.mpiinfo[1].leadersInParent = array of size nDistinct with ranks in the
-                                    parent (comm_world in this case) of the
-				    processes that have rank 0 in some
-				    hwc.mpiinfo[1].objcomm
-   hwc.mpiinfo[1].descstr         = NULL
-
-
-   A typical description is:
-   hw[0].comm       MPI_COMM_WORLD
-        .nDistrinct 1
-        .idx        0
-        .leaders    0
-        allsizeone  0
-   hw[1].comm       Result from split COMM_TYPE_SHARED or unguided from comm
-        .nDistinct  number of nodes
-        .idx        number of this node (node of calling process)
-        .leaders    array of size nDistinct with ranks in the parent (comm
-	            world in this case) of the processes that have rank 0
-		    in some hw[1].comm
-        allsizeone  probably 0 (but may be 1 if heavily multithreaded code)
-   And so on for NUMA (optional) and core
-
-   Normally, users should work with the hwdescCtx_t, accessing the
-   hwdesc_t element within that structure.
-
-   Important note on the meaning of nobj
-   Within a node the interpretation of "the number of objects" is complicated.
-   Some counts are over the entire node; for example, NUMA regions.
-   Some are relative to each socket, for example, common specification of
-   cores/socket (rather than cores per NUMA region).
-*/
-
-
+/*E hwdescKind - Kind of hardware object
+  E*/
 typedef enum { BENV_HWDESC_JOB=1, BENV_HWDESC_NODE,
 	       BENV_HWDESC_SOCKET, BENV_HWDESC_NUMA,
 	       BENV_HWDESC_CORE, BENV_HWDESC_OTHER }
     hwdescKind;
 
-// Combined config+assign: MPI_SHARED, MPI_UNGUIDED, OMPI_SPLIT_TYPES
-// hwloc
 // These are defined so that they can be combined into a bit vector to
 // to select multiple choices, and so that they are unique among Config,
 // Assign, and Use
 
+/*E hwdescConfigSrc - Source of a hardware configuration
+  E*/
 typedef enum { BENV_HWDESC_CONFIG_UNKNOWN=0,
 	       BENV_HWDESC_CONFIG_HWLOC=0x10,
 	       BENV_HWDESC_CONFIG_SYSCTL=0x20,
@@ -96,7 +26,8 @@ typedef enum { BENV_HWDESC_CONFIG_UNKNOWN=0,
 	       BENV_HWDESC_CONFIG_ALL=0xFF0,
 } hwdescConfigSrc;
 
-// getcpu sched_getcpu, sched_getaffinity
+/*E hwdescAssignSrc - Source of a hardware assignment information
+  E*/
 typedef enum { BENV_HWDESC_ASSIGN_UNKNOWN=0,
 	       BENV_HWDESC_ASSIGN_GETCPU=0x1000,
 	       BENV_HWDESC_ASSIGN_SCHEDGETCPU=0x2000,
@@ -109,44 +40,61 @@ typedef enum { BENV_HWDESC_ASSIGN_UNKNOWN=0,
 	       BENV_HWDESC_ASSIGN_ALL=0xFF000,
 } hwdescAssignSrc;
 
-
 /* Use these to control which methods BENV_Hwdesc_GetDescGeneral uses */
-// Are these obsolete? See above options
-// These are used in GetDescGeneral - should they be replaced??
-// Or defined in terms of the above??
 #define BENV_HWDESC_USE_DEBUG 0x1
 #define BENV_HWDESC_USE_POLICY 0x2
 #define BENV_HWDESC_USE_MPI4 0x4
 #define BENV_HWDESC_USE_NODENAME 0x8
 #define BENV_HWDESC_USE_ALL -1
 
+/* Argument classes. See BENV_HwdescArgPrintUsage */
+#define BENV_HWDESCARG_CORE 0x1
+#define BENV_HWDESCARG_POLICY 0x2
+#define BENV_HWDESCARG_DEBUGDECOMP 0x4
+#define BENV_HWDESCARG_DEBUG 0x8
+
+/*S hwdescObjInfo - Information about a hardware object
+
+  Notes:
+  Information about the hierarchy of objects, including the number of siblings,
+  is computed from this data and may be found in 'hwdescMPIInfo'.
+
+  The number of objects may reflect the total number of physical
+  objects, which may exceed the number of objects available to the
+  running program. Use the size of the relevant communicators (or the
+  number of leaders) in the 'mpiinfo' structures for information about
+  the available number of objects of a particular type.
+S*/
 typedef struct {
-    int nobj,         /* Number of objects with the same parent */
-	objidx;       /* Number of this object in [0,nobj) */
-    /* The next two only apply to objects within a node, such as sockets,
-       NUMA domains, or cores. Ignored if not within a node. */
-    int nodenobj,     /* Number of objects on the same node */
-	nodeobjidx;   /* Number of this object in [0,nodeobjidx) */
+    int nobj,         /* Number of objects. If within a node, relative to
+		         the node. */
+	objidx;       /* Non-negative number of this object. May be in [0,nobj),
+		         but may be larger */
     int rawnobj,      /* Raw value provided by csrc */
 	rawobjidx;    /* Raw value provided by asrc */
     hwdescKind kind;
-    // does source include "see parent"? E.g, inherit if not specified?
-    // For enums and especially othersrc?
     hwdescConfigSrc csrc;
     hwdescAssignSrc asrc;
     const char *othersrc;  /* Escape for other kinds of sources */
 } hwdescObjInfo;
 
-/* MPI Specific information. Note that nSiblings is objinfo.nobj and
-   rankInParent is objidx */
+/*S hwdescMPIInfo - Information about MPI representation of collections of
+ processes, based on hardware heirarchies
+
+Notes:
+MPI Specific information, as well as information about colletions of processes.
+Unlike the information in 'hwdescObjInfo', these provide information about the
+running job and its processes on the hardware. For example, 'nSiblings' gives
+the number of objects of the same type, such as nodes, or sockets on the same
+node, on which the job is running. That might be fewer than the total number
+of available nodes or sockets on a node that exist in the hardware.
+S*/
 typedef struct {
     MPI_Comm objcomm;       /* Communicator for all processes in the same
 			       object */
     int nSiblings;          /* Number of objects with the same parent that
 			       are part of this job. The number may be
 			       less than the number of objects */
-//    int rankInParent;       /* Rank of the process in the parent that has
-//			       rank 0 in objcomm */
     int siblingNum;         /* Index of this communicator as one of the
 			       siblings in the parent. Often this will
 			       be the same as objidx, but may be different
@@ -163,33 +111,36 @@ typedef struct {
 			       objinfo.kind */
 } hwdescMPIInfo;
 
+/*S hwdescCtx - Hardware description context
+
+  Notes:
+ 'Collinfo' could be a pointer to a structure that did not reference MPI
+ and instead provided cross thread/process information, or supported some
+ framework other than MPI. Actually implementing that would require updating
+ the hwdesc code, which has many dependencies on MPI.
+  S*/
 typedef struct {
-    int nlevel,
-	nAllocated;
-    hwdescObjInfo *objinfo;
-    hwdescMPIInfo *collinfo; // or a pointer for cross thread/process information,
-    // could be MPI, could be threads. In C++ terms, common structure/operators,
-    // especially printing
+    int nlevel,         /* Number of levels defined; information in objinfo[i]
+			   and collinfo[i], for 0<=i<nlevel */
+	nAllocated;     /* Allocated size of arrays pointed at by objinfo and
+			   collinfo */
+    hwdescObjInfo *objinfo;  /* Basic information about hardware objects at
+				each level */
+    hwdescMPIInfo *collinfo; /* A hierarchy of MPI communicators for each
+				level of the hardware hierarchy */
     const char *source;     // How the context was created (top level)
 } hwdescCtx;
-
-
-/* Argument classes */
-#define BENV_HWDESCARG_CORE 0x1
-#define BENV_HWDESCARG_POLICY 0x2
-#define BENV_HWDESCARG_DEBUGDECOMP 0x4
-#define BENV_HWDESCARG_DEBUG 0x8
 
 /* This is a structure that can be set by Args initialization routine (or
    from environment variables) and then passed to the GetDescGeneral routine
 */
+/*S hwdescParms - Parameters for creating hwdescCtx
+  S*/
 typedef struct {
     const char *policy;    /* Scheduler policy string */
-    int   nnobj;           /* Number of valid entris in nobjs */
+    int   nnobj;           /* Number of valid entries in nobjs */
     int   nobjs[4];        /* Number of objects: node/sockets/numa/core,
 			      relative to the level above */
-                           /* QUERY: Why is this size 3 when there are 4
-			      potential types (node through core?) */
     /* The next two are needed for some of the nodeinfo routines */
     int rank,              /* rank of process *on node* (not rank in world) */
 	nonnode;           /* number of threads/processes on the node */
@@ -199,6 +150,99 @@ typedef struct {
     const char *mapname;   /* Name of file for process map */
 } hwdescParms;
 
+/* HW description (hwdesc/hwdescutil2.c) */
+/* This is a distributed data structure for each process that identifies
+   the process in a hierarchy of communicators, and provides information
+   for communicating with the sibling communicators at each level.
+   There is an hwdescCtx that containing pointers to arrays with all of the
+   information.
+
+   A typical description is:
+   hwc.nlevel                     = 3
+   hwc.nAllocated                 = 10
+   hwc.objinfo[0].nobj            = 1
+   hwc.objinfo[0].objidx          = 0
+   hwc.objinfo[0].rawnobj         = 1
+   hwc.objinfo[0].rawobjidx       = 0
+   hwc.objinfo[0].kind            = BENV_HWDESC_JOB
+   hwc.objinfo[0].csrc            =
+   hwc.objinfo[0].asrc            =
+   hwc.objinfo[0].othersrc        = NULL
+
+   hwc.mpiinfo[0].objcomm         = MPI_COMM_WORLD
+   hwc.mpiinfo[0].nSiblings       = 1
+   hwc.mpiinfo[0].rankInParent    = 0
+   hwc.mpiinfo[0].siblingNum      = 0
+   hwc.mpiinfo[0].allsizeone      = 0
+   hwc.mpiinfo[0].leadersInParent = NULL
+   hwc.mpiinfo[0].descstr         = "COMM WORLD"
+
+   hwc.objinfo[1].nobj            = number of nodes
+   hwc.objinfo[1].objidx          = number of this node (node of calling
+                                    process)
+   hwc.objinfo[1].rawnobj         = 1
+   hwc.objinfo[1].rawobjidx       = 0
+   hwc.objinfo[1].kind            = BENV_HWDESC_NODE
+   hwc.objinfo[1].csrc            =
+   hwc.objinfo[1].asrc            =
+   hwc.objinfo[1].othersrc        = NULL
+
+   hwc.mpiinfo[1].objcomm         = Result from split COMM_TYPE_SHARED or
+                                    unguided from comm
+   hwc.mpiinfo[1].nSiblings       = number of nodes (use objinfo.nobj)
+   hwc.mpiinfo[1].rankInParent    = number of this node (node of calling
+                                    process) (use objinfo.objidx)
+   hwc.mpiinfo[1].siblingNum      = 0 (what is this?? how is this different
+                                    than objidx??)
+   hwc.mpiinfo[1].allsizeone      = 0
+   hwc.mpiinfo[1].leadersInParent = array of size nDistinct with ranks in the
+                                    parent (comm_world in this case) of the
+				    processes that have rank 0 in some
+				    hwc.mpiinfo[1].objcomm
+   hwc.mpiinfo[1].descstr         = NULL
+
+   And so on for NUMA (optional) and core
+
+   Important note on the meaning of nobj
+   Within a node the interpretation of "the number of objects" is complicated.
+   Some counts are over the entire node; for example, NUMA regions.
+   Some are relative to each socket, for example, common specification of
+   cores/socket (rather than cores per NUMA region).
+*/
+
+/*
+ * We need to restrict the information that we hold, as some of this is
+ * hard to get without communicating with other processes.
+ * Typically, what is available is
+ * 1. An "os number", relative to a node. E.g., a core number or NUMA number.
+ * 2. A "logical number", also relative to a node. A logical number will be
+ *    in a range from [0,number-of-objects)
+ * 3. Number of objects on node. May be either total number of physical objects
+ *    or the number allocated. E.g., If the scheduler only allocated a few
+ *    cores, then that number may be given instead. A mix is possible; hwloc
+ *    will give the number of allocated cores but the physical number of NUMA
+ *    domains and sockets.
+ *
+ * Table of what is available:
+ *                   assignment                         configuration
+ *             node: os#                logical         total
+ * getcpu            core, numa
+ * sched_getcpu      core
+ * hwloc             core, numa, socket core,numa,sock  core, numa, socket
+ * sysctl                                               core, socket
+ * envvar                                               core, numa, socket
+ * policy            core, numa, socket
+ *
+ * What we need:
+ * A tuple identifying a (thread/process) such that processes/threads
+ * with the same tuple are on the same object. E.g., if the tuple is
+ * (node,sock,numa,core) then the same (node,sock,numa) are in the same
+ * numa region (if maybe different cores). The tuple values do *not*
+ * need to be a specific range, at least for creating heirarchies
+ *
+ * Question: For printed output, we might like more information. This
+ * should be a separate step, taking advantage of MPI communication
+ */
 
 hwdescCtx *BENV_HwdescCreateCtx(int nlevels);
 int BENV_HwdescFreeCtx(hwdescCtx *hwc);
@@ -270,6 +314,8 @@ int BENV_HwdescNodeSetCollinfo(MPI_Comm pcomm, hwdescCtx *hwc);
 int BENV_HwdescNodeNormalize(hwdescCtx *hwc);
 int BENV_HwdescNodeNormalizeConfig(hwdescCtx *hwc);
 int BENV_HwdescNodeNormalizeAssign(hwdescCtx *hwc);
+int BENV_HwlocNodeRawcpu(int *cpunum, int *numanum);
+int BENV_HwlocUpdateCoreNuma(hwdescCtx *hwc, int cpunum, int numanum);
 
 /* A version of MPI_Comm_split_unguided that may work even if MPI doesn't
    implment MPI_Comm_split_unguided */
@@ -303,6 +349,5 @@ int BENV_HwdescParmPrint(FILE *fp, hwdescParms *hwparm);
 int BENV_HwdescCvarInit(void);
 void BENV_HwdescCvarSet(const char *name, int value);
 void BENV_HwdescCvarPrint(FILE *fp);
-
 
 #endif

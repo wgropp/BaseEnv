@@ -33,7 +33,7 @@ int main(int argc, char **argv)
     hwdescCtx *hwnodecmdline=0;
     /* An array of the configured hwdesc */
     static const char *policy = "B:B";
-    int        nonnode, nsocket, nnuma, ncore;
+    int        nsocket, nnuma, ncore;
     FILE       *ofile=0, *odfile=0;
     char       *ofilename=0, *odfilename=0;
 
@@ -42,12 +42,6 @@ int main(int argc, char **argv)
     MPI_Comm_size(MPI_COMM_WORLD, &wsize);
     BENV_DebugPostMPIInit();
 
-    /* TEMP: Need to know some things about configuration when using
-       policy to assign processes */
-    if (wsize >= 2)
-	nonnode = wsize;
-    else
-	nonnode = 1;
     /* Set defaults, but update these */
     nsocket = 2;
     nnuma   = 1;
@@ -261,7 +255,6 @@ hwdescCtx *copyhwdesc(hwdescCtx *hwc)
 	    newhwc->objinfo[i].kind == BENV_HWDESC_CORE) {
 	    newhwc->objinfo[i].asrc = BENV_HWDESC_ASSIGN_UNKNOWN;
 	    newhwc->objinfo[i].objidx     = -1;
-	    newhwc->objinfo[i].nodeobjidx = -1;
 	    newhwc->objinfo[i].rawobjidx  = -1;
 	}
 	if (hwc->objinfo[i].othersrc)
@@ -354,10 +347,8 @@ void addnode(hwdescCtx *hwc)
 {
     hwc->objinfo[0].nobj             = 1;
     hwc->objinfo[0].objidx           = 0;
-    hwc->objinfo[0].nodenobj         = 1;
-    hwc->objinfo[0].nodeobjidx       = 0;
     hwc->objinfo[0].kind             = BENV_HWDESC_NODE;
-//    hwc->objinfo[0].csrc            = 
+//   hwc->objinfo[0].csrc            =
 //   hwc->objinfo[0].asrc            =
     hwc->objinfo[0].othersrc         = NULL;
     hwc->collinfo[0].objcomm         = MPI_COMM_WORLD;
