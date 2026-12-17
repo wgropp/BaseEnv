@@ -1,0 +1,16 @@
+\begin{tikzpicture}[scale=1.0]
+% \draw[align=left] (1cm,-1cm) rectangle (10cm,-5cm);
+% \node[align=left] (top) at (5.5cm,-.5cm) [draw,rectangle] {Charttitle};
+% \node[align=left] (bottom) at (5.5cm,-5.5cm) [draw,rectangle] {Xlabel};
+% \node[align=left,rotate=90] (left) at (.5cm,-3cm) [draw,rectangle] {Ylabel};
+% \node[align=left] (right) at (9cm,-1.5cm) {linelegend};
+%\draw[align=left] (0,0) rectangle (0cm,0cm);
+\node (x) at (0cm,0cm) [draw, rectangle] {dataxlabel};
+\node (y0) at (3cm,0cm) [draw, rectangle] {dataylabel[0]};
+\node (y1) at (6cm,0cm) [draw, rectangle] {dataylabel[1]};
+\node (y2) at (9cm,0cm) [draw, rectangle] {dataylabel[...]};
+\node[align=left] (xval) at (0cm,-1.3cm) {1\\2\\4\\...};
+\node[align=left] (y0val) at (3cm,-1.3cm) {1.1e-4\\2.5e-4\\...\\ };
+\node[align=left] (y1val) at (6cm,-1.3cm) {1.3e-4\\2.7e-4\\...\\ };
+\node[align=left] (y2val) at (9cm,-1.3cm) {2.5e-4\\4.3e-4\\...\\ };
+\end{tikzpicture}

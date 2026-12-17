@@ -1,0 +1,7 @@
+\begin{tikzpicture}[scale=1.0]
+\draw[align=left] (1cm,-1cm) rectangle (10cm,-5cm);
+\node[align=left] (top) at (5.5cm,-.5cm) [draw,rectangle] {Charttitle};
+\node[align=left] (bottom) at (5.5cm,-5.5cm) [draw,rectangle] {Xlabel};
+\node[align=left,rotate=90] (left) at (.5cm,-3cm) [draw,rectangle] {Ylabel};
+\node[align=left] (right) at (9cm,-1.5cm) {linelegend};
+\end{tikzpicture}

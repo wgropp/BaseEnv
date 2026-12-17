@@ -1,8 +1,49 @@
 \documentclass[11pt,letterpaper]{report}
 \usepackage[letterpaper,margin=1in]{geometry}
 \usepackage{tikz}
+\usepackage[pdftex,pdfpagelabels,urlcolor=blue]{hyperref}
+\usepackage{color}
+\usepackage{listings}
+\lstset{language=C,
+        keepspaces=true,
+        showstringspaces=false,
+        basicstyle=\small\ttfamily,
+        keywordstyle=\bfseries\color{green!40!black},
+        columns=fixed,
+%        backgroundcolor=\color{MPIlightgrey},
+}
+
+% Use kpsewhich lstlang1.sty to find to location of the definitions of the
+% langauges known to lstlisting.  You need te consult this file to update
+% certain choices, such as deleteing keywords (they can only be deleted
+% from the level in which they are defined - so you need to check lstlang1.sty
+% to find that level).
+
+% Define an "MPI" dialect of default C.  This is required to get
+% the morekeywords option to work, and is more in keeping with the design
+% of the listing package.
+\lstdefinelanguage[MPI]{C}[]{C}%
+{%
+        keywordsprefix={MPI_},%
+% We must list any PMPI names
+        morekeywords={PMPI_Init,PMPI_T_init_thread,PMPI_T_pvar_get_num,%
+PMPI_T_pvar_get_info,PMPI_T_pvar_session_create,PMPI_T_pvar_handle_alloc,%
+PMPI_T_pvar_start,PMPI_T_pvar_read,PMPI_T_pvar_handle_free,%
+PMPI_T_pvar_session_free,PMPI_T_finalize,PMPI_Example,%
+PMPI_Finalize,PMPI_Recv,PMPI_Send,%
+% mpi info keys used in examples
+mpi_hw_resource_type,
+},%
+% make #pragma a "keyword" so that it doesn't need to start in column 1,
+% which is a requirement in the lstlisting package for directives
+        otherkeywords={\#pragma},
+}
+\usepackage{makeidx}
+\makeindex
 
 \input{refman.sty}
+% Use this to get the manual entries into the contents
+\mancontentstrue
 
 \def\routine#1{\texttt{#1}\index{#1}}
 
@@ -12,6 +53,9 @@
 
 \begin{document}
 \maketitle
+
+\tableofcontents
+\newpage
 
 \chapter{Introduction}
 Base Env is a collection of routines and programs intended to help
@@ -50,17 +94,34 @@ The library routines provide the following capabilities.
 Base Env also provides some programs; these are mostly benchmarks but
 several provide information about the computing environment.
 \begin{description}
+\item[dttest]A test of some MPI datatypes, such as uniform stride and
+  vectors.
 \item[hwinfo]Output the hardware configuration, providing details
   including node, socket, NUMA regions, and cores.
-\item[ioperf]An I/O benchmark, using MPI I/O.
+\item[pio]An I/O benchmark, using MPI I/O.
 \item[mpivars]Output the available control and performance variables
   in an MPI implementation.
-\item[pingpong]A pingpong performance test, using MPI.
+\item[netstress]A correctness test for interprocess communication, using MPI.
+\item[pingpong]A pingpong performance test, using MPI. This program
+  can work with GPU as well as CPU memory.
 \item[smptest]Benchmark communication performance between two nodes,
   including multiple communicating processes on each node.
-\item[stress]A correctness test for interprocess communication, using MPI.
+\item[vectest]A variation of \texttt{pingpong} that uses strided
+  data. Intended to benchmark how well MPI implements vector datatype
+  for GPU memory.
 \end{description}
-% dttest, mpiexamples
+% mpiexamples
+
+In addition, Base Env strives to isolate the code that requires MPI or
+other parallelism in order to make it easier to develop and test
+node-aware applications without requiring hardware of a particular
+configuration. For example, Base Env allows you to specify a hardware
+configuration independently of the actual configuration.
+As another example, the node-aware algorithm in Base Env for creating
+a Cartesian process topology can be run entiring on a single
+processor; test codes illustrate how to take advantage of the routines
+for describing a hardware hierarchy to run comprehensive tests with a
+single process.
 
 \chapter{Design Overview}
 % Overview:
@@ -103,8 +164,8 @@ A full list of packages follows:
 \item[String]Supports working with strings distributed across an MPI
   program, inclusing gather strings of different lengths
 \item[TA]Provides a ``timing array'' and support routines for
-  analysing timings from benchmarks
-\item[Util]
+  analysing and plotting timings from benchmarks
+\item[Util]Miscellaneous utility routines
 \end{description}
 
 This naming convention is not followed by all routines, though the
@@ -217,7 +278,7 @@ communicators.
 \begin{center}
 \input{hwdesc.tikz}
 \end{center}
-\caption{An example configuration with one node, one socket, two NUMA
+\caption{An example configuration with two nodes, one socket, two NUMA
   regions, each with two cores. The circles denote MPI ranks, relative
 to the communicator in the smallest containing box. Circles along the
 same horizontal line are in the same MPI process.}
@@ -317,10 +378,89 @@ Some details are left out; for example, it doesn't discuss
 initializing MPI. Please refer to the full code for a
 complete, runnable example.
 
+\begin{lstlisting}[language={[MPI]C}]
+int main(int argc, char *argv[])
+{
+  ...
 
+    MPI_Init_thread(&argc, &argv, MPI_THREAD_SINGLE, &provided);
+    MPI_Comm_rank(MPI_COMM_WORLD, &wrank);
+
+    /* Process command line and environment options */
+    BENV_HwdescCvarInit();
+    /* Get default information from environment about hwdesc */
+    BENV_HwdescParmInit(&parms);
+    BENV_HwdescParmUpdateFromEnv(&parms, 0);
+    for (i=1; i<argc; i++) {
+	int rc;
+	rc = BENV_HwdescArg(argc, argv, &i, "-hw", &parms);
+	BENV_ARGCHECK(rc,"error in hwdesc options",return 1);
+
+        ... process other command line options, such as output file name
+        /* Call this if an unrecognized argument is seen (as well as
+           adding information on any arguments unique to this program) */
+        BENV_HwdescArgPrintUsage(stderr, "-hw", -1);
+    }
+
+    /* If any cvars are set, update the parms */
+    BENV_HwdescParmSetFromCvar(&parms);
+
+    ...
+    /* Try all methods to get the hw info */
+    BENV_HwdescGetDescGeneral(MPI_COMM_WORLD, BENV_HWDESC_USE_ALL, &parms,
+			      &hwc);
+
+    /* Output information about each process to a separate file */
+    if (outperrank) {
+	const char *fname;
+	FILE *fp;
+	fname = BENV_PerRankFilename("hwdesc-out-%d.txt", MPI_COMM_WORLD);
+	fp = fopen(fname, "w");
+	fprintf(fp, "PrintArray for %d\n", wrank);
+	BENV_HwdescPrintLocal(fp, hwc, "Array");
+	{
+	    int coords[MAX_LEVEL], sizes[MAX_LEVEL], nlevels;
+	    BENV_HwdescGetCoordTuple(MPI_COMM_WORLD, hwc,
+				     MAX_LEVEL, coords, sizes, &nlevels);
+	    fprintf(fp, "Coords for %d: ", wrank);
+	    BENV_PrintIntTuple(fp, nlevels, coords, 0);
+	    fputs(" in ", fp);
+	    BENV_PrintIntTuple(fp, nlevels, sizes, 1);
+	    fprintf(fp, "\t%d and %d\n", wrank,
+		    BENV_ArrayComputeOffset(nlevels, coords, sizes, 0));
+	}
+	fclose(fp);
+	free((void *)fname);
+    }
+
+    MPI_Barrier(MPI_COMM_WORLD);
+    /* Print the hardware description on process 0 in COMM_WORLD */
+    BENV_HwdescPrintAll(outfp, MPI_COMM_NULL, hwc, 0);
+
+    /* An Alternative to print the hardware description from each
+       process to the selected output file */
+    if (verbose) {
+	BENV_SeqBegin(MPI_COMM_WORLD);
+	BENV_HwdescPrintLocal(outfp, hwc, "");
+	BENV_SeqEnd(MPI_COMM_WORLD);
+    }
+
+    ...
+    BENV_HwdescFreeCtx(hwc);
+    MPI_Finalize();
+    return 0;
+}
+\end{lstlisting}
+
+Below is a description of the program sketch above, with a bit more
+information about the role of each Hwdesc routine.
 \begin{enumerate}
 \item  Create and initialize an HwdescParm structure with information
-  to be used in creating a description of the hardware:
+  to be used in creating a description of the hardware. This is a bit
+  more involved beause it allows the user to override the hardware
+  description using the command line or environment variables. This
+  makes it easier to debug node-aware programs by giving them specific
+  hardware configurations, regardless of the actual hardware.
 \begin{description}
 \item[BENV\_HwdescCvarInit]Initialize any control variables (sets defaults)
 \item[BENV\_HwdescParmInit]Initialize the HwdescParm
@@ -328,36 +468,99 @@ complete, runnable example.
 \item[BENV\_HwdescArg]Update from any command line arguments (override
        		      environment variables); this handles the parms and other
 		      options.
-\item[BENV\_HwdescParSetFromCvar]Update the HwdescParm with values
+\item[BENV\_HwdescParmSetFromCvar]Update the HwdescParm with values
   from the relevant cvars, including those set through the commandline
 \end{description}
-\item Create a hardware description, using hwdescParm structure
+\item Create a hardware description, using the hwdescParm
+  structure. By using the \texttt{BENV\_HwdescGetDescGeneral} routine,
+  the program can take advantage of what ever tools are available to
+  determine the hardware cnfiguration, including combining MPI with
+  system routines.
 \begin{description}
 \item[BENV\_HwdescGetDescGeneral]Create a hardware description, using one
        of the available methods.
        An alternative is to select a specific approach with routines such as
        BENV\_HwdescGetDescFromShared
 \end{description}
-\item  Check that the description includes enough node information. If there
-       is insufficient information, use a backup method to generate node
-       information:
+\item Print the description. This provides for both details from each
+  process and a unified, concise description across all processes
 \begin{description}
-\item[BENV\_HwdescNodeFindInDesc]Find level in hwdescCtx for node
-\item[BENV\_HwdescNodeGetConfig]Get node hardware configuration
-\item[BENV\_HwdescNodeGetInfo]Get process assignment to hardware
-\item[BENV\_HwdescNodeCombine]Combine node config and info into ??
-\item[BENV\_HwdescNodeCombineWithHwdesc]Combine node into existing
-       hwdesc
+\item[BENV\_HwdescPrintLocal]Print the elements of an hwdescCtx. This
+  is a local (not collective) routine and performs no MPI communication.
+\item[BENV\_HwdescGetCoordTuple]Create a tuple representing the index
+  of each hardware object for the calling process
+\item[BENV\_HwdescPrintAll]Print a concise description of the
+  hwdescCtx of all processes that created that description. The output
+  goes to the process with rank zero in the communicator that was used
+  to create the hwdescCtx.
 \end{description}
-       (Steps 2 and 3 could be combined in a convenience routine)
-\item  Optional step: Print the description
-       BENV\_HwdescDescPrint
-\item  Use the description by accessing the elements of the hwdescCtx
-       ?? Need to efine some operations
-       	  "partner" on another node
-	  Coordinate tuple
-\item  Free the description with BENV\_HwdescFreeCtx
+\item Free the description with \texttt{BENV\_HwdescFreeCtx}
 \end{enumerate}
+
+The following example shows how to use the hwdesc routines to
+determine the hardware hierarchy and ensure communication is between
+two nodes. This sketch follows the model in
+\file{src/smptest/smptest.c}.
+
+\begin{lstlisting}[language={[MPI]C}]
+    hwdescParms parms;
+    hwdescCtx   *hwc;
+
+    // Initialize hw parms and update from the commandline
+    BENV_HwdescParmInit(&parms);
+    for (i=1; i<argc; i++) {
+	int rc;
+	/* First, check for other options */
+	rc = BENV_HwdescArg(argc, argv, &i, "-hw", &parms);
+	BENV_ARGCHECK(rc,"error in hwdesc options",return 1);
+        ...
+    }
+
+    ...
+    // Get the hw description, using debug information if requested
+    flag = BENV_HWDESC_USE_ALL;
+    if (debug)
+	flag = BENV_HWDESC_USE_DEBUG;
+    if (verbose)
+	BENV_HwdescCvarSet("debug", 1);
+    BENV_HwdescCvarInit();
+    rc = BENV_HwdescGetDescGeneral(MPI_COMM_WORLD, flag, &parms, &hwc);
+    ...
+
+    // Get partners (see getPartners in smptest.c)
+    // This accesses elements of the hwc directly
+    // The leader processes in each comm will determine the ranks in
+    // hw[0].comm of the processes in the respective comm. These are then
+    // broadcast to *all* processes in hw[0].comm.
+    MPI_Comm_rank(hwc->collinfo[1].objcomm, &nrank); //nrank is rank-in-node
+    MPI_Comm_size(hwc->collinfo[1].objcomm, &nsize);
+    ...
+    // Are we a local leader?
+    mranks = (int *)malloc(nsize*sizeof(int));
+    pranks = (int *)malloc(nsize*sizeof(int));
+    if (nrank == 0) {
+	MPI_Group pgroup, ngroup;
+	int *ranks, *allranks;
+	allranks = (int *)malloc(nsize*sizeof(int));
+	if (hwc->objinfo[1].objidx == 0) ranks = mranks;
+	else                             ranks = pranks;
+	for (int i=0; i<nsize; i++) allranks[i] = i;
+	MPI_Comm_group(hwc->collinfo[0].objcomm, &pgroup);
+	MPI_Comm_group(hwc->collinfo[1].objcomm, &ngroup);
+	MPI_Group_translate_ranks(ngroup, nsize, allranks, pgroup, ranks);
+	MPI_Group_free(&ngroup);
+	MPI_Group_free(&pgroup);
+	free(allranks);
+    }
+    // Share information with other processes
+    // leaders[0] is node 0, leaders[1] is node 1
+    MPI_Bcast(mranks, nsize, MPI_INT, hwc->collinfo[1].leadersInParent[0],
+	      hwc->collinfo[0].objcomm);
+    MPI_Bcast(pranks, nsize, MPI_INT, hwc->collinfo[1].leadersInParent[1],
+	      hwc->collinfo[0].objcomm);
+    ...
+\end{lstlisting}
+
 
 ToDo: Add examples about forcing a particular configuration and/or
 assignment, e.g., with \texttt{-numnodes 4 -numsockets 2 -forcedebug}
@@ -370,15 +573,15 @@ as several benchmarks, especially for communication and I/O performance.
 
 \section{Routines}
 There are many challenges in writing benchmarks. Base Env addresses
-the several around collecting and analyzing data.
+several around collecting and analyzing data.
 Typically a test might look something like this:
-\begin{verbatim}
- t = MPI_Wtime();
+\begin{lstlisting}[language={[MPI]C}]
+t = MPI_Wtime();
 for (int i=0; i<ntest; i++) {
     do_thing_to_benchmark();
 }
 t = (MPI_Wtime()-t)/ntest
-\end{verbatim}
+\end{lstlisting}
 This represents a single observation of the time that
 \texttt{do\_thing\_to\_benchmark} takes.
 A careful benchmark will then run each observation multiple times.
@@ -401,39 +604,312 @@ packages
 \item[ntest] models the execution time of a test and estimates
   the number of times to run the test to ensure that the measured time
   is long enough
-\item[Timearray] provides a way to store and analyze timing data from
+\item[Timearray] provides a way to store, analyze, and plot timing data from
   a benchmark program, including ones that measures over a range of
   parameters. It handles parallel programs written using MPI.
 \end{description}
 
+\subsection{ntest}
+
+The ntest package provides a set of routines that model the time that
+a test takes as $T=s + rn$, for values of $s$ and $r$ given by the
+user (with defaults appropriate for internode communication) and $n$ a
+test size parameter.
+
+\begin{description}
+\item[BENV\_NtestArg]Handle any ntest parameters in argv
+\item[BENV\_NtestArgConfig]Configure argument names for ntest
+\item[BENV\_NtestArgPrintUsage]Print usage information for ntest command line
+ arguments
+\item[BENV\_NtestFree]Free an Ntest context
+\item[BENV\_NtestGetVal]Get the number of times to repeat a test
+\item[BENV\_NtestInit]Create and initialize an ntext context
+\item[BENV\_NtestInfo]Initialize an ntest context for collecting
+  information about runs
+\item[BENV\_NtestPostMPIInit]Complete the initialization of an ntest
+  structure, after MPI has been initialized. This routine may call
+  some MPI routines, such as \texttt{MPI\_Allreduce}. Not required if
+  the program is not an MPI program.
+\item[BENV\_NtestPrintInfo]Print information about ntest runs
+\item[BENV\_NtestSaveInfo]Save information relevant to evaluating ntest choices
+
+\item[BENV\_NtestTimeEst]Return the time estimate for an ntest run
+\end{description}
+
+Below is a sketch of an example showing the use of the Ntest routines
+to control the number of times to run a test in a sequence of tests.
+These run a test for \texttt{nMsgSizes} different values of a message
+length, stored in the integer array \texttt{msgsizes}.
+The example shows the use of Ntest optional features, including
+routines for processing command line arguments and routines to print
+out how accurate Ntest was at predicting test times.
+
+\begin{lstlisting}[language={C}]
+    nctx = BENV_NtestInit(MPI_COMM_NULL);
+
+    // Optional: process command line arguments for ntest options
+    for (i=1; i<argc; i++) {
+	//printf("Processing arg %s\n", argv[i]);
+	int rc;
+	/* First, check for other options */
+	rc = BENV_NtestArg(argc, argv, &i, 0, nctx);
+	BENV_ARGCHECK(rc,"error in ntest options",return 1);
+        ...
+        // if an unrecognized argument, print usage information,
+        // including
+        BENV_NtestPrintUsage(stderr, 0);
+    }
+    ...
+    // Initialize Ntest, based on any selected options
+    BENV_NtestInitPostMPIInit(nctx, MPI_COMM_WORLD);
+    // Optional: Save information about Ntest, including how long it
+    // predicted a test would take and how long it actually took. This
+    // initializes the internal tables to store the information
+    BENV_NtestInitInfo(nctx, nMsgSizes);
+
+    for (i=0; i<nMsgSizes; i++) {
+         len = msgsizes[i];
+         ntest = BENV_NtestGetVal(nctx, len, 1);
+         t = MPI_Wtime();
+         for (nt=0; nt<ntest; nt++) {
+              ... test to time operation with len elements
+         }
+         t = (MPI_Wtime() - t);
+         // Optional: Save information about Ntest
+	 BENV_NtestSaveInfo(nctx, i, ntest, t);
+         ... save t/ntest as time for the test
+    }
+    ...
+    // Optional: Output information about how Ntest did
+    BENV_NtestPrintInfo(fp, nctx, nMsgSizes, msgsizes);
+
+    BENV_NtestFree(nctx);
+\end{lstlisting}
+
+\subsection{Timearray}
+When building a benchmark that is collecting timing data, it is often
+important to collect multiple times for the same test, because of
+variation in run times.
+When analyzing or graphing the timing data, it is important to be able
+to show the variation in timings.
+These routines help make it easier to collect, analyze, and display
+such data.
+
+\begin{description}
+\item[BENV\_TAFindQuartiles]Given an array of data, find the quartiles
+\item[BENV\_TAFree]Free a timing array context
+\item[BENV\_TAInit]Create a timing array object
+\item[BENV\_TAPlotAddCandlestickPlot]Add the data and gnuplot commands to
+ create a candlestick plot from timing array data.
+\item[BENV\_TAPlotAddLinePlot]Add the data and gnuplot commands to create
+ a line plot from timing array data
+\item[BENV\_TAPlotAddMultilinePlot]Add the data and gnuplot commands
+  to create a plot with multiple lines from timing array data
+\item[BENV\_TAPlotArg]Process command line arguments for TA plot
+  options, such as output file names
+\item[BENV\_TAPlotArgConfig]Configure the command line arguments
+  recognized for TA plot options
+\item[BENV\_TAPlotArgPrintUsage]Print usage information about the
+  command line options for TA plot
+\item[BENV\_TAPlotCandlestickData]Create gnuplot input files to create
+  a candlestick plot from data expressed as quartiles
+\item[BENV\_TAPlotClosePlot]
+\item[BENV\_TAPlotFinishPlot]
+\item[BENV\_TAPlotInit]Create a TA plot context
+\item[BENV\_TAPlotNewPlot]
+\item[BENV\_TAPrintCandlestickData]Output data table for a candlestick
+  plot
+\item[BENV\_TAPrintRaw]Output the timearray data as is
+\item[BENV\_TASetVal3]Store a value in a timing array
+\end{description}
+
+Below is the sketch of a simple benchmark program that uses the
+timearray routines to record and print timing data.
+This example is drawn from \file{src/pingpong/pingpong.c}.
+
+\begin{lstlisting}[language={C}]
+    ta = BENV_TAInit(1, nMsgSizes, ntrials);
+
+    for (int trial=-1; trial<options.nTrials; trial++) {
+	for (int lidx=0; lidx<options.nMsgSizes; lidx++) {
+	    long msglen;
+	    int  ntest;
+	    double t0;
+	    msglen = msgsizes[lidx];
+	    MPI_Barrier(MPI_COMM_WORLD);
+	    t0 = MPI_Wtime();
+	    for (int iter=0; iter<ntest; iter++) {
+              .. operation to time
+	    }
+	    t0 = MPI_Wtime() - t0;
+
+	    /* Save timing info */
+	    t0 = t0 / ntest;
+	    if (trial >= 0) /* Only after the first run */
+		BENV_TASetVal3(ta, 0, lidx, trial, t0);
+            }
+        }
+
+    BENV_TAPrintRaw(outfp, ta);
+
+    double *q = (double *)malloc(nMsgSizes*5*sizeof(double));
+    for (int lidx=0; lidx<nMsgSizes; lidx++) {
+        BENV_TAFindQuartiles(nTrials, 1, ta->data + offset, q + 5*lidx);
+        offset += nTrials;
+    }
+    BENV_TAPrintCandlestickData(outfp, nMsgSizes, msgsizes, q);
+    // The date printed to outfp can be read and graphed by gnuplot
+
+    free(q);
+    BENV_TAFree(ta);
+\end{lstlisting}
+
+\subsection{Ploting Timing Data}
+The TA package includes routines to simplify creating plots with
+gnuplot.
+As these produce human-readable data and graphics command files, these
+can also be used as the starting point for using other plotting
+packages.
+The package allows the user to determine the minimum, maximum, and
+average times over a set of trials, as well as a ``candlestick'' plot,
+which shows the 4 quartiles and the average.
+In addition, slices of the data can be selected, for example,
+excluding the first trial (so that ``cold-start'' tests are not
+included in the times).
+
+The plot routines have these major part:
+\begin{itemize}
+\item Initialize the context (a \texttt{TAPlotInfo} structure),
+  including getting information from the command line
+\item Begin a plot, including setting labels and scaling
+\item Add one or more plots, including line and candlestick plots
+\item Complete the plot. The plot limits are determined at this time
+\item Optionally start a new plot. This will create a new output file,
+  but will continue to output to the same data and command files
+\item Close all of the plot files and free all plot data (in the
+  \texttt{TAPlotInfo} structure)
+\end{itemize}
+
+\begin{figure}
+\begin{center}
+\input{taplotgraph.tikz}
+\end{center}
+\caption{Elements of a TAPlot graph}\label{fig:taplotgraph}
+\end{figure}
+
+\begin{figure}
+\begin{center}
+\input{taplotdata.tikz}
+\end{center}
+\caption{Elements of a TAPlot data file. Same data values are shwon
+  under the data headings.}\label{fig:taplotdata}
+\end{figure}
+
+\begin{lstlisting}[language={C}]
+    parms = BENV_TAPlotInit();
+    /* Set defaults */
+    parms->terminalname = strdup("pdf");
+    for (i=1; i<argc; i++) {
+	rc = BENV_TAPlotArg(argc, argv, &i, 0, parms);
+	BENV_ARGCHECK(rc,"error in plot options", return 1);
+	printUsage(stderr);
+	return 1;
+    }
+
+    /* User BENV_TAInit and BENV_TASetVal3 to create timing information
+       from tests ... */
+    /* 2 different tests, with nvals different x-values, and 10 trials for
+       each test */
+    timing = BENV_TAInit(2, nvals, 10);
+    ...
+
+    /* Create plots, both candlesticks and multiple line plots */
+    BENV_TAPlotOpenPlot(parms, "Test chart", "size (B)", "Time (sec)", 1, 0);
+    si[0] = 0;    ei[0] = 1;
+    si[1] = 0;    ei[1] = nvals-1;
+    si[2] = 0;    ei[2] = 10-1;
+    BENV_TAExtractQuartiles(timing, si, ei, qvals);
+    BENV_TAPlotAddCandlestickPlot(parms, nvals, mlens, "t1", qvals);
+
+    si[0] = 1;    ei[0] = 1;
+    BENV_TAExtractQuartiles(timing, si, ei, qvals);
+    BENV_TAPlotAddCandlestickPlot(parms, nvals, mlens, "t2", qvals);
+
+    BENV_TAPlotFinishPlot(parms);
+    BENV_TAPlotNewPlot(params, 0);
+
+    si[0] = 0;    ei[0] = 1;
+    BENV_TAExtractData(timing, BENV_TA_MIN, si, ei, arr);
+    BENV_TAPlotAddMultilinePlot(parms, nvals, 2, "%.2e\t", mlens, 0, arr);
+    BENV_TAPlotFinishPlot(parms);
+
+    BENV_TAPlotClosePlot(parms);
+
+    free(qvals);
+    free(arr);
+    BENV_TAPlotFree(parms);
+    BENV_TAFree(timing);
+
+\end{lstlisting}
+
+
 \section{Benchmark Programs}
 
 \subsection{smptest}
+\texttt{smptest} is a communication performance benchmark that
+measures point-to-point communication between two nodes, with a range
+of processses on each node communicating with a partner on the other
+node.
+This program is a descendent of the test used for
+\cite{Gropp:2016:MMC:2966884.2966919}, which shows that the
+assumption that communication performance is independed of the number
+of concurrently communicating processes is wrong, and that a new
+communication model is needed. The paper introduces the \emph{max
+  rate} model as a more accurate model of the time for point-to-point
+communication.
+
+The full set of command line options are given in the \texttt{smptest}
+man page; see \ref{smptest-manpage}.
 
 \subsection{pio}
 
 \subsection{dttest}
+\texttt{dttest} is a simple test of MPI datatype performance.
+There are a number of existing benchmarks of MPI datatype performance,
+but I have found them challenging to use and in particular to
+interpret the results.
+
+A good alternative MPI datatype benchmark is ddtbench
+\cite{mpi-ddt-benchmark}.
+
+The full set of command line options are given in the \texttt{dttest}
+man page; see \ref{dttest-manpage}.
 
 \chapter{Serializing Code}
 In parallel code, especially when performing output, it is
 sometimes necessary to serialize actions - e.g., one process at a
-time.
-This 
+time. Base Env provides routines to make it easy to add a section of
+code that is executed sequentially by processes in the job.
+These are the routines:
 
 \begin{description}
-\item[BENV\_SeqBegin]
-\item[BENV\_SeqEnd]
-\item[BENV\_SeqChangeOrder]
+\item[BENV\_SeqBegin]Begin sequential execution of a block of code for
+  every process in the input communicator. The code is executed in
+  rank order, starting with rank 0 in the communicator (unless the
+  order has been changed with \lstinline{BENV\_SeqChangeOrder}).
+\item[BENV\_SeqEnd]Finish sequential execution
+\item[BENV\_SeqChangeOrder]Change the order of execution of the
+  sequential block
 \end{description}
 
 Here is an example of the use of these routines:
-\begin{verbatim}
+\begin{lstlisting}[language={[MPI]C}]
     MPI_Comm_rank(MPI_COMM_WORLD, &wrank);
     BENV_SeqBegin(MPI_COMM_WORLD);
     printf("This is output from rank %d\n", wrank);
     fflush(stdout);
     BENV_SeqEnd(MPI_COMM_WORLD);
-\end{verbatim}
+\end{lstlisting}
 Note that this will not guarantee that the output is seen on stdout in
 rank order - that will depend on how the MPI implementation processes
 output from different processes.
@@ -486,46 +962,46 @@ Methods that can be invoked on a memory object and data pointers available (inco
 
 Example program that illustrates the use of the memory routines. The full example is in
 \file{libsrc/util/tests/memcudatest.c}.
-\begin{verbatim}
-	BENV_MemDeviceInit(options.mtype);
+\begin{lstlisting}[language={[MPI]C}]
+  BENV_MemDeviceInit(options.mtype);
 
-	mo = BENV_MemAlloc(memlenbytes, options.mtype);
+  mo = BENV_MemAlloc(memlenbytes, options.mtype);
 
-	BENV_MemInitValue1D(mo, memlen, 200, 0, memlen, 0.0, 1.0);
+  BENV_MemInitValue1D(mo, memlen, 200, 0, memlen, 0.0, 1.0);
 
-	rc = BENV_MemCheckValue1D(mo, memlen, 200, 0, memlen, 0.0, 1.0);
-	/* Make a copy and check locally */
-	rc = BENV_MemCheckValue1DWithHost(mo, memlen, 200, 0, memlen, 0.0, 1.0);
+  rc = BENV_MemCheckValue1D(mo, memlen, 200, 0, memlen, 0.0, 1.0);
+  /* Make a copy and check locally */
+  rc = BENV_MemCheckValue1DWithHost(mo, memlen, 200, 0, memlen, 0.0, 1.0);
 
-	/* Now, update the values on the device, and verify that the checks
-	   identify the update */
-	for (int j=0; loctest[j] != -3; j++) {
-	    value = -100.0;
-	    if (loctest[j] > 0)
-		offset = loctest[j];
-	    else
-		offset = memlen + loctest[j];
-	    if (offset >= memlen) continue;
-	    mo->memtodev((double *)(mo->memptr) + offset, &value, sizeof(double));
+  /* Now, update the values on the device, and verify that the checks
+     identify the update */
+  for (int j=0; loctest[j] != -3; j++) {
+    value = -100.0;
+    if (loctest[j] > 0)
+        offset = loctest[j];
+    else
+        offset = memlen + loctest[j];
+    if (offset >= memlen) continue;
+    mo->memtodev((double *)(mo->memptr) + offset, &value, sizeof(double));
 
-	    rc = BENV_MemCheckValue1D(mo, memlen, 200, 0, memlen, 0.0, 1.0);
-	    if (rc != offset + 1) {
-		fprintf(stderr, "1st error check failed, expected %d, got %d\n",
-			offset + 1, rc);
-	    }
-
-	    /* Make a copy and check locally */
-	    rc = BENV_MemCheckValue1DWithHost(mo, memlen, 200, 0, memlen, 0.0, 1.0);
-
-	    /* Restore old value */
-	    value = 200 + offset;
-	    mo->memtodev((double *)(mo->memptr) + offset, &value, sizeof(double));
-	}
-
-	/* Clean up */
-	BENV_MemFree(mo);
+    rc = BENV_MemCheckValue1D(mo, memlen, 200, 0, memlen, 0.0, 1.0);
+    if (rc != offset + 1) {
+        fprintf(stderr, "1st error check failed, expected %d, got %d\n",
+	        offset + 1, rc);
     }
-\end{verbatim}
+
+    /* Make a copy and check locally */
+    rc = BENV_MemCheckValue1DWithHost(mo, memlen, 200, 0, memlen, 0.0, 1.0);
+
+    /* Restore old value */
+    value = 200 + offset;
+    mo->memtodev((double *)(mo->memptr) + offset, &value, sizeof(double));
+  }
+
+  /* Clean up */
+  BENV_MemFree(mo);
+  }
+\end{lstlisting}
 
 \chapter{Debugging Support}
 Base Env provides some debugging support, primarily optional printed
@@ -647,14 +1123,41 @@ configure: Summary of features (with CPP name):
 
 \end{verbatim}
 
+\section{Example Configurations}
+
+\begin{description}
+\item[MacBook]This is an example of a simple configuation on a
+  standard laptop. This laptop has MPICH installed in the default
+  search PATH, and uses the MPI compilation scripts to build the
+  libraries and programs. This configuration assume the GNU compilers,
+  and selects the \texttt{--enable-strict} option to have tyhe
+  compiler flag suspicious code.
+\begin{verbatim}
+./configure CC=mpicc FC=mpifort CXX=mpic++ --enable-strict
+\end{verbatim}
+\item[NCSA Delta]Delta is an HPE/Cray system with mixed node types,
+  including both dual CPU nodes and a range of GPUs, including NVIDIA
+  A40, A100, H200, and AMD MI100. To configure Base Env to make use of
+  the NVIDIA GPUs, use
+\begin{verbatim}
+    ./configure CC=mpicc CXX=mpic++ FC=mpifort --enable-cuda
+\end{verbatim}
+\item[NCSA DeltaAI]DeltaAI is an HPE/Cray system with quad Grace
+  Hopper nodes (Grace CPU and Hopper GPUs). To configure Base Env to
+  make use of the NVIDIA GPUs, use
+\begin{verbatim}
+    ./configure CC=mpicc CXX=mpic++ FC=mpifort --enable-cuda
+\end{verbatim}
+
+\end{description}
 
 \appendix
 \chapter{Example and Test Programs}
 \begin{description}
 \item[src/hwinfo]
 \begin{description}
-\item[hwinfo]Use BENV\_HwdescGetDescGeneral to get hardware
-	description and BENV\_HwdescPrintAll, BENV\_HwdescPrintCtxLocal,
+\item[hwinfo]Uses BENV\_HwdescGetDescGeneral to get hardware
+	description and BENV\_HwdescPrintAll, BENV\_HwdescPrintLocal,
 	and BENV\_HwdescGetCoordTuple to print that description
 \item[libsrc/hwdesc/tests]
 \begin{description}
@@ -686,6 +1189,26 @@ configure: Summary of features (with CPP name):
 
 \chapter{Manual Pages}
 
+\section{Programs}
+\input{tex/progs/ctestinput.tex}
+\label{dttest-manpage}\input{tex/progs/dttest.tex}
+\label{hwinfo-manpage}\input{tex/progs/hwinfo.tex}
+\label{mpivars-manpage}\input{tex/progs/mpivars.tex}
+%\label{netstree-manpage}\input{tex/progs/netstress.tex}
+%\label{pingpong-manpage}\input{tex/progs/pingpong.tex}
+\label{pio-manpage}\input{tex/progs/pio.tex}
+\label{smptest-manpage}\input{tex/progs/smptest.tex}
+
+\section{Data Structures and Enums}
+\input{tex/routines/hwdescAssignSrc.tex}
+\input{tex/routines/hwdescConfigSrc.tex}
+\input{tex/routines/hwdescCtx.tex}
+\input{tex/routines/hwdescKind.tex}
+\input{tex/routines/hwdescObjInfo.tex}
+\input{tex/routines/hwdescParms.tex}
+
+\section{Routines}
+
 \input{tex/routines/BENV_ArgCheckEnoughArgs.tex}
 \input{tex/routines/BENV_ArgGetdouble.tex}
 \input{tex/routines/BENV_ArgGetint.tex}
@@ -704,6 +1227,7 @@ configure: Summary of features (with CPP name):
 \input{tex/routines/BENV_DebugArgRank.tex}
 \input{tex/routines/BENV_DebugFromEnv.tex}
 \input{tex/routines/BENV_DebugPostMPIInit.tex}
+\input{tex/routines/BENV_FactorArgDebug.tex}
 \input{tex/routines/BENV_GetBooleanFromEnv.tex}
 \input{tex/routines/BENV_GetIntFromEnv.tex}
 \input{tex/routines/BENV_GetMinMaxAvg.tex}
@@ -730,6 +1254,7 @@ configure: Summary of features (with CPP name):
 \input{tex/routines/BENV_HwdescFindObject.tex}
 \input{tex/routines/BENV_HwdescFreeCtx.tex}
 \input{tex/routines/BENV_HwdescGetCoordTuple.tex}
+\input{tex/routines/BENV_HwdescGetDescFromComm.tex}
 \input{tex/routines/BENV_HwdescGetDescFromDebug.tex}
 \input{tex/routines/BENV_HwdescGetDescFromMPI.tex}
 \input{tex/routines/BENV_HwdescGetDescFromPolicy.tex}
@@ -740,6 +1265,8 @@ configure: Summary of features (with CPP name):
 \input{tex/routines/BENV_HwdescNodeConfigCpuinfo.tex}
 \input{tex/routines/BENV_HwdescNodeConfigEnv.tex}
 \input{tex/routines/BENV_HwdescNodeConfigHwloc.tex}
+\input{tex/routines/BENV_HwdescNodeConfigNumainfo.tex}
+\input{tex/routines/BENV_HwdescNodeConfigParm.tex}
 \input{tex/routines/BENV_HwdescNodeConfigSysctl.tex}
 \input{tex/routines/BENV_HwdescNodeGetConfig.tex}
 \input{tex/routines/BENV_HwdescNodeGetInfo.tex}
@@ -750,6 +1277,7 @@ configure: Summary of features (with CPP name):
 \input{tex/routines/BENV_HwdescNodeNormalize.tex}
 \input{tex/routines/BENV_HwdescNodeNormalizeAssign.tex}
 \input{tex/routines/BENV_HwdescNodeNormalizeConfig.tex}
+\input{tex/routines/BENV_HwdescNodeSetCollinfo.tex}
 \input{tex/routines/BENV_HwdescParmInit.tex}
 \input{tex/routines/BENV_HwdescParmPrint.tex}
 \input{tex/routines/BENV_HwdescParmSetFromCvar.tex}
@@ -775,6 +1303,7 @@ configure: Summary of features (with CPP name):
 \input{tex/routines/BENV_MemInitValue1DWithHost.tex}
 \input{tex/routines/BENV_MemInitValueWithHost.tex}
 \input{tex/routines/BENV_MeshHaloDatatypes.tex}
+\input{tex/routines/BENV_NodecartArgDebug.tex}
 \input{tex/routines/BENV_NtestArg.tex}
 \input{tex/routines/BENV_NtestArgConfig.tex}
 \input{tex/routines/BENV_NtestArgPrintUsage.tex}
@@ -792,7 +1321,6 @@ configure: Summary of features (with CPP name):
 \input{tex/routines/BENV_PrintNonLocalCounts.tex}
 \input{tex/routines/BENV_PrintRunInfo.tex}
 \input{tex/routines/BENV_RstringToArray.tex}
-\input{tex/routines/BENV_RstringToArrayOLD.tex}
 \input{tex/routines/BENV_ScanScaledInt.tex}
 \input{tex/routines/BENV_SeqBegin.tex}
 \input{tex/routines/BENV_SeqChangeOrder.tex}
@@ -804,11 +1332,26 @@ configure: Summary of features (with CPP name):
 \input{tex/routines/BENV_StringConcatFree.tex}
 \input{tex/routines/BENV_StringRecv.tex}
 \input{tex/routines/BENV_StringSend.tex}
+\input{tex/routines/BENV_TAExtractData.tex}
+\input{tex/routines/BENV_TAExtractQuartiles.tex}
 \input{tex/routines/BENV_TAFindQuartiles.tex}
 \input{tex/routines/BENV_TAFree.tex}
 \input{tex/routines/BENV_TAInit.tex}
+\input{tex/routines/BENV_TAPlotAddCandlestickPlot.tex}
+\input{tex/routines/BENV_TAPlotAddLinePlot.tex}
+\input{tex/routines/BENV_TAPlotAddMultilinePlot.tex}
+\input{tex/routines/BENV_TAPlotArg.tex}
+\input{tex/routines/BENV_TAPlotArgConfig.tex}
+\input{tex/routines/BENV_TAPlotArgPrintUsage.tex}
 \input{tex/routines/BENV_TAPlotCandlestickData.tex}
+\input{tex/routines/BENV_TAPlotClosePlot.tex}
+\input{tex/routines/BENV_TAPlotFinishPlot.tex}
+\input{tex/routines/BENV_TAPlotFree.tex}
+\input{tex/routines/BENV_TAPlotInit.tex}
+\input{tex/routines/BENV_TAPlotNewPlot.tex}
+\input{tex/routines/BENV_TAPlotOpenPlot.tex}
 \input{tex/routines/BENV_TAPrintCandlestickData.tex}
+\input{tex/routines/BENV_TAPrintRaw.tex}
 \input{tex/routines/BENV_TASetVal3.tex}
 \input{tex/routines/BENV_UtilAppendIntArray.tex}
 \input{tex/routines/BENV_UtilCompressIntList.tex}
@@ -819,10 +1362,10 @@ configure: Summary of features (with CPP name):
 \input{tex/routines/BENV_UtilIntListArgDebug.tex}
 \input{tex/routines/BENV_UtilIntListIsSimple.tex}
 \input{tex/routines/BENV_UtilIntListToStr.tex}
+\input{tex/routines/BENV_UtilPrintDouble2D.tex}
 \input{tex/routines/MPIX_Comm_split_method.tex}
 \input{tex/routines/MPIX_Comm_split_unguided.tex}
 \input{tex/routines/MPIX_Nodecart_coords.tex}
-\input{tex/routines/MPIX_Nodecart_create_from_hierarchy_local.tex}
 \input{tex/routines/MPIX_Nodecart_create_from_hierarchy.tex}
 \input{tex/routines/MPIX_Nodecart_create.tex}
 \input{tex/routines/MPIX_Nodecart_cvar_set.tex}
@@ -836,4 +1379,15 @@ configure: Summary of features (with CPP name):
 % the build process for this document
 %\chapter{Index}
 
+\clearpage
+\addcontentsline{toc}{chapter}{Bibliography}
+% Since we are not using the scrbook bibliography, we need to set the
+% running headers on the page
+\markboth{BIBLIOGRAPHY}{BIBLIOGRAPHY}
+\bibliographystyle{plain}
+\bibliography{benv}
+
+\clearpage
+\addcontentsline{toc}{chapter}{Index}
+\printindex
 \end{document}

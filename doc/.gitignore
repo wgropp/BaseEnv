@@ -2,6 +2,11 @@
 *.aux
 *.toc
 *.log
+*.blg
+*.idx
+*.bbl
+*.ind
+*.ilg
 
 # Output document
 benv.pdf

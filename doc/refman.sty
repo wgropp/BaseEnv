@@ -53,8 +53,10 @@
 % Note that we really need a routine that takes #1 and \protect's it
 % when giving the output to \addcontentsline
 %
+% Add index with boldface page number for the manpage entry
 \def\mantitle#1#2#3{\pagerule\nobreak\hbox to \hsize{\textbf{#1}\hfil\textbf{#1}}%
 \ifmancontents\addcontentsline{toc}{subsection}{#1}\fi
+\index{#1|textbf}%
 \nobreak\pagerule\nobreak}
 %
 % \manname{name}
