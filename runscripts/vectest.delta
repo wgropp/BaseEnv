@@ -18,6 +18,6 @@
 module list  # job documentation and metadata
 module load nvhpc
 echo "job is starting on `hostname`"
-srun ./vectest -ntrials 20 -ntest-info -ntest-wt 1000.0 -ntest-min 2 -sizes 1:1100000\*2 -o vectest.txt -check -stride 32 > vectest-out.txt
+srun ./vectest -ntrials 20 -ntest-info -ntest-wt 1000.0 -ntest-min 2 -sizes 1:1100000\*2 -o vectest.txt -check -stride 32 -rootname vt > vectest-out.txt
 echo "Starting MPI from cuda memory test"
-srun ./vectest -ntrials 20 -ntest-info -ntest-wt 1000.0 -ntest-min 2 -sizes 1:1100000\*2 -memtype cuda -o vectest-cuda-data.txt -check -checkonhost -stride 32 > vectest-cuda-out.txt
+srun ./vectest -ntrials 20 -ntest-info -ntest-wt 1000.0 -ntest-min 2 -sizes 1:1100000\*2 -memtype cuda -o vectest-cuda-data.txt -check -checkonhost -stride 32 -rootname vt-cuda > vectest-cuda-out.txt

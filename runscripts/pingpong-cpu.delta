@@ -11,5 +11,5 @@
 
 module list  # job documentation and metadata
 echo "job is starting on `hostname`"
-srun ./pingpong -ntrials 20 -ntest-info -ntest-wt 1000.0 -ntest-min 2 -sizes 1:1100000\*2 -o pingpong-data.txt -pm > pingpong-out.txt
+srun ./pingpong -ntrials 20 -ntest-info -ntest-wt 1000.0 -ntest-min 2 -sizes 1:1100000\*2 -o pingpong-data.txt -pm -rootname pp > pingpong-out.txt
 
