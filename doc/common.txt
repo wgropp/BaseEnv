@@ -7,3 +7,68 @@ N*/
 Return Value:
 'MPI_SUCCESS' on success, an MPI error code otherwise.
 N*/
+
+/*N ntestoptions
+Command Line options for test parameters:
+The 'ntest' package provides a common set of command line options to
+determine the number of times to run a communication test, controlled by
+estimates of the communication latency and bandwidth and the timer granularity.
+
+The known argument names are
++ \-ntest\-info - Save information about the tests, which can be printed with
+ 'BENV_NtestPrintInfo'
+. \-ntest\-min - Minimum number of times to run a test
+. \-ntest\-max - Maximum number of times to run a test
+. \-ntest\-wt - Test should take this many times the clock granularity (see
+   '-ntest-wtick')
+. \-ntest\-s - Estimate of communication latency (startup), in seconds
+. \-ntest\-r - Estimate of the inverse of the communication rate, in seconds/bytes
+- \-ntest\-wtick - Estimate of the clock granularity, such as the value of
+  'MPI_Wtick'
+
+The above argument names are the defaults. They may be changed with
+'BENV_NtestArgConfig'. In addition, a program may specify a prefix, e.g.,
+'-myname' so that the argument names are '-myname-ntest-info' etc.
+N*/
+
+/*N hwdescoptions
+
+Command Line options for hardware information parameters:
+The 'hwdesc' package provides a common set of command line options to
+determine the hardware configuration, such as the number of nodes and sockets.
+
+The known argument names are
++ -pm - Provide a process map
+. -no_pm - Do not provide a process map
+. -pname fname - process map file name
+. -schedpolicy s - scheduler policy as a string
+. -numnodes n - For debugging, number of nodes
+. -numsocks n - For debugging, number of sockets per node
+. -numnumas n - For debugging, number of NUMA regions per socket
+- -forcedebug - Force GetDescGeneral to use debug information
+
+The above argument names are the defaults. They may be changed with
+'BENV_HwdescArgConfig'. In addition, a program may specify a prefix, e.g.,
+'-hw' so that the argument names are '-hw-numnodes' etc.
+N*/
+
+/*N taplotoptions
+
+Command line options for the Timearray Plot (TAPlot) routines:
+The 'TAPlot' package provides a common set of command line options to
+control graphical output, particularly the output filenames.
+
+The known argument names are
++ -datafname - Name for the data files
+. -cmdfname - Name for the file of graphics commands
+. -graphfname - Name for the output graphics file
+. -graphouttype - Gnuplot terminal type for the graphics output
+- -rootname - Use this as the root name for all of the graphics output files,
+ including the data, command, and output files.
+
+The above argument names are the defaults. They may be changed with
+'BENV_TAPlotArgConfig'. In addition, a program may specify a prefix, e.g.,
+'-plot' so that the argument names are '-plot-rootname' etc.
+
+N*/
+

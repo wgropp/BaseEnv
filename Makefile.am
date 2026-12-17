@@ -64,6 +64,8 @@ texdoc:
 	$(MAKE) texdoc-local
 
 texdoc-local:
+	$(DOCTEXT) $(DOCTEXT_TEX_OPTIONS) -mpath $(texdoc_path3) \
+		$(abs_top_srcdir)/doc/common.txt include/*.h
 
 # Add the generated man and web documentation pages
 # FIXME: Ensure that the doc pages have been built
