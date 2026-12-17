@@ -482,7 +482,6 @@ hwdescCtx *copyhwdesc(hwdescCtx *hwc)
 	    newhwc->objinfo[i].kind == BENV_HWDESC_CORE) {
 	    newhwc->objinfo[i].asrc = BENV_HWDESC_ASSIGN_UNKNOWN;
 	    newhwc->objinfo[i].objidx     = -1;
-	    newhwc->objinfo[i].nodeobjidx = -1;
 	    newhwc->objinfo[i].rawobjidx  = -1;
 	}
 	if (hwc->objinfo[i].othersrc)
@@ -579,8 +578,6 @@ void addnode(hwdescCtx *hwc)
 {
     hwc->objinfo[0].nobj             = 1;
     hwc->objinfo[0].objidx           = 0;
-    hwc->objinfo[0].nodenobj         = 1;
-    hwc->objinfo[0].nodeobjidx       = 0;
     hwc->objinfo[0].kind             = BENV_HWDESC_NODE;
     hwc->objinfo[0].csrc             = BENV_HWDESC_CONFIG_GIVEN;
     hwc->objinfo[0].asrc             = BENV_HWDESC_ASSIGN_GIVEN;

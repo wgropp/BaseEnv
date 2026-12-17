@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
+#include <errno.h>
 #include "mpi.h"
 #include "benvutil.h"
 #include "benvmpiutil.h"
@@ -25,12 +26,11 @@ CDBGEDECL(ARGV);
 CDBGEDECL(GETDESC);
 
 /* Add info to objinfo entry (collinfo is unchanged) */
-static void addnodeconfignew(int nodensock, int nodennuma, int nodencore,
-			     int nsock, int nnuma, int ncore,
-			     int rawnsock, int rawnnuma, int rawncore,
-			     hwdescCtx *hwc, hwdescConfigSrc csrc);
+static void addnodeconfig(int nsock, int nnuma, int ncore,
+			  int rawnsock, int rawnnuma, int rawncore,
+			  hwdescCtx *hwc, hwdescConfigSrc csrc);
 void addfullobj(hwdescCtx *hwc, hwdescKind kind, int rawidx, int rawnobj,
-		int idx, int nobj, int nodeidx, int nodenobj,
+		int idx, int nobj,
 		hwdescConfigSrc csrc, hwdescAssignSrc asrc);
 
 /* BENVi_HwdescNodeArgDebug - Look for debug options for hwdesc routinaes
@@ -84,8 +84,6 @@ int BENVi_HwdescNodeArgDebug(int argc, char **argv, int *argcnt,
 }
 
 /* Specific methods to get configuration and assignment information */
-#include <errno.h>
-
 #ifdef HAVE_SYSCTLBYNAME
 #include <sys/sysctl.h>
 
@@ -132,7 +130,8 @@ int BENV_HwdescNodeConfigSysctl(void *context, hwdescCtx *hwc)
     }
 
     rc = 1;
-//    printf("found %d total cores and %d total packages\n", totalcores, totalpackages);
+    CDBGV(GETNODEINFO,DETAIL,"found %d total cores and %d total packages\n",
+	  totalcores, totalpackages);
     fflush(stdout);
     if (totalcores > 0 && totalpackages > 0) {
 	/* Add to hwc */
@@ -143,17 +142,16 @@ int BENV_HwdescNodeConfigSysctl(void *context, hwdescCtx *hwc)
 	}
 	else {
 	    /* Note collinfo is unset */
-	    addnodeconfignew(totalpackages, -1, totalcores,
-			     totalpackages, -1, totalcores / totalpackages,
-			     totalpackages, -1, totalcores,
-			     hwc, BENV_HWDESC_CONFIG_SYSCTL);
+	    addnodeconfig(totalpackages, -1, totalcores,
+			  totalpackages, -1, totalcores,
+			  hwc, BENV_HWDESC_CONFIG_SYSCTL);
 	    rc = 0;
 	}
     }
     CDBGFCALLEXIT;
     return rc;
 }
-#endif
+#endif /* HAVE_SYSCTLBYNAME */
 
 /*@ BENV_HwdescNodeConfigEnv - Use environment variables to update hwdesc configuration
 
@@ -199,7 +197,8 @@ int BENV_HwdescNodeConfigEnv(void *context, hwdescCtx *hwc)
     rc = 1;
 
     if (ncore > 0 && nsocket > 0) {
-//	printf("NodeConfigEnv: ncore =%d nsocket=%d\n", ncore, nsocket);
+        CDBGV(GETNODEINFO,DETAIL,"NodeConfigEnv: ncore =%d nsocket=%d\n",
+	      ncore, nsocket);
 	/* Add to hwc. Allow room for a NUMA region */
 	if (hwc->nlevel + 3 > hwc->nAllocated) {
 	    fprintf(stderr, "Out of levels in hwdesc (%d allocated)\n",
@@ -208,16 +207,14 @@ int BENV_HwdescNodeConfigEnv(void *context, hwdescCtx *hwc)
 	}
 	else {
 	    /* Note collinfo is unset */
-	    int ncoretonuma=ncore, nodenuma=-1;
+	    int nodenuma=-1;
 	    if (nnuma > 0) {
-		ncoretonuma = ncore/nnuma;
 		nodenuma    = nnuma * nsocket;
 	    }
 	    /* If nnuma is -1, this will NOT add a NUMA region */
-	    addnodeconfignew(nsocket, nodenuma,  nsocket*ncore,   /* Node */
-			     nsocket, nnuma, ncoretonuma,         /* Parent */
-			     nsocket, nnuma, ncore,               /* Raw */
-			     hwc, BENV_HWDESC_CONFIG_ENV);
+	    addnodeconfig(nsocket, nodenuma,  nsocket*ncore,   /* Node */
+			  nsocket, nnuma, ncore,               /* Raw */
+			  hwc, BENV_HWDESC_CONFIG_ENV);
 	    rc = 0;
 	}
     }
@@ -229,11 +226,10 @@ int BENV_HwdescNodeConfigEnv(void *context, hwdescCtx *hwc)
 #include "hwloc.h"
 static hwloc_topology_t hwtopology;
 static int hwloc_topo_init=0;
-void addobj(hwdescCtx *hwc, hwdescKind kind, int osidx, int idx, int nobj,
-	    hwdescConfigSrc csrc, hwdescAssignSrc asrc);
 int BENVi_HwdescNodeHwlocSiblingCount(hwloc_obj_t obj);
 int BENVi_HwdescNodeHwlocCousinCount(hwloc_obj_t obj);
 int BENVi_HwdescNodeHwlocCousinIdxCheck(hwloc_obj_t obj);
+static int hwloc_logicalindexofcpu(hwloc_topology_t hw);
 
 /*@ BENV_HwdescNodeConfigHwloc - Use hwloc to update hwdesc configuration
 
@@ -263,14 +259,7 @@ int BENV_HwdescNodeConfigHwloc(void *context, hwdescCtx *hwc)
     int depth, nobj, rc=1, isset=0;
     int cpu = 0, hasAssignInfo=0;
     hwloc_obj_t obj, sockobj, coreobj, groupobj, numaobj;
-    /* We need to keep track of number in parent and number on node.
-       Number in parent is relative to the parent that is included
-       in the hwdesc, and that might include multiple hwloc elements,
-       such as several levels of cache */
-    int nodencore=0, ncore=0, nnuma=0, nsocket=0;
-    int ninparent;  /* Number of elements in hwloc elements not represented
-		       in hwdesc (e.g., L2Cache. Used to compute number in
-		       parent. */
+    int ncore=0, nnuma=0, nsocket=0;
 
     CDBGFCALLENTER;
 
@@ -280,24 +269,13 @@ int BENV_HwdescNodeConfigHwloc(void *context, hwdescCtx *hwc)
 	hwloc_topo_init = 1;
     }
 
-/* FIXME: An option is to pass the physical CPU as part of the context,
-   which removes a dependency on sched_getcpu */
-#ifdef HAVE_SCHED_GETCPU
-    cpu = sched_getcpu(); // where *this thread* is right now
-    CDBGV(GETNODEINFO,DETAIL,"OS cpu=%d\n", cpu);
-    /* Hwloc routines need an hwloc logical index, not a CPU physical
-       index. Sometimes these are the same, which is why some erroneous
-       examples on the internet don't make this translation */
-    cpu = BENVi_HwdescNodeHwlocCPUidToLogical(cpu);
-    /* A logical index of 0 seems to work at least for configuration
-       information */
+/* Get the hwloc logical CPU of the calling process. */
+    cpu = hwloc_logicalindexofcpu(hwtopology);
+    CDBGV(GETNODEINFO,DETAIL,"HWLOC Logical cpu=%d\n", cpu);
     if (cpu < 0)
 	cpu = 0;
-    else {
+    else
 	hasAssignInfo = 1; // Can use hwloc to get the assignment information
-	CDBGV(GETNODEINFO,DETAIL,"Logical cpu=%d\n", cpu);
-    }
-#endif
 
     CDBGCMD(GETNODEINFO,ALL,BENVi_HwdescNodeHwlocPrintInfo(stdout, cpu));
 
@@ -306,43 +284,33 @@ int BENV_HwdescNodeConfigHwloc(void *context, hwdescCtx *hwc)
        node. */
     sockobj = coreobj = groupobj = 0;
     obj = hwloc_get_obj_by_type(hwtopology, HWLOC_OBJ_PU, cpu);
-    ninparent = 1;
     while (obj) {
 	const char *typename = hwloc_obj_type_string(obj->type);
 	int nsib = BENVi_HwdescNodeHwlocSiblingCount(obj);
 	int ncousin = BENVi_HwdescNodeHwlocCousinCount(obj);
-	//nobj = hwloc_get_nbobjs_by_type(hwtopology, obj->type);
 	CDBGV(GETNODEINFO,DETAIL,
 	      "%s osindex=%d, logicalindex=%d, nsib=%d, ncousin=%d\n",
 	      typename, obj->os_index, obj->logical_index, nsib, ncousin);
-
-	// TIXME: TEMP: REMOVE WHEN DEBUGGED
-	//printf("Number of siblings =%d, cousins=%d, for object %s\n",
-	//       nsib, ncousin, hwloc_obj_type_string(obj->type));
 	switch (obj->type) {
-	case HWLOC_OBJ_SOCKET: sockobj = obj;
+	case HWLOC_OBJ_SOCKET:
+	    sockobj = obj;
 	    nsocket = nsib;
-	    if (!groupobj) ncore = ninparent;
-	    ninparent = 1;
-	    //printf("in socket, ncore = %d, nsocket = %d\n", ncore, nsocket);
-	    //trackingchild = -1;
+	    CDBGV(GETNODEINFO,ALL,"in socket, nsocket = %d\n", nsocket);
 	    break;
-	case HWLOC_OBJ_CORE: coreobj = obj;
-	    ninparent = nsib;
-	    ncore     = nsib;
-	    nodencore = ncousin;
-	    //trackingchild = 0;
+	case HWLOC_OBJ_CORE:
+	    /* Cores are special. hwloc will only give the number of
+	       scheduler-allocated cores */
+	    //int tcores = hwloc_get_nbobjs_by_type(hwtopology, HWLOC_OBJ_CORE);
+	    coreobj = obj;
+	    ncore   = ncousin;
+	    CDBGV(GETNODEINFO,ALL,"Cores: core=%d\n", ncore);
 	    break;
-	case HWLOC_OBJ_GROUP: groupobj = obj;
-	    ncore = ninparent;
-	    nnuma = nsib;
-	    //printf("set ncore to %d and nnuma to %d\n", ncore, nnuma);
-	    ninparent = nsib;
-	    //trackingchild = 1;
+	case HWLOC_OBJ_GROUP:
+	    groupobj = obj;
+	    nnuma    = nsib;
+	    CDBGV(GETNODEINFO,ALL,"Group: set nnuma to %d\n", nnuma);
 	    break;
 	default:
-	    if (nsib > 1)
-		ninparent *= nsib;
 	}
 	obj = obj->parent;
     }
@@ -351,94 +319,55 @@ int BENV_HwdescNodeConfigHwloc(void *context, hwdescCtx *hwc)
     if (groupobj) {
 	/* Try to find NUMA region */
 	int gnum = hwloc_get_nbobjs_by_type(hwtopology, groupobj->type);
-	//printf("Group count is %d\n", gnum);
+	CDBGV(GETNODEINFO,ALL,"Group count is %d\n", gnum);
     	numaobj = hwloc_get_obj_by_type(hwtopology, HWLOC_OBJ_NUMANODE,
 					groupobj->logical_index);
-#if 0
-	if (!numaobj) printf("Did not find numaobj from groupobj (%d)\n",
-			     groupobj->logical_index);
-	else {
-	    printf("NUMA os_index=%d\n", numaobj->os_index);
-	}
-#endif
     }
 
-    /* The logical index is not (directly) related to the os index,
-       so the logical number should not be used as an index for hwdesc */
-    /* Add: raw, ralparent, relnode */
+    /* The logical index is not (directly) related to the os index */
     if (sockobj) {
 	// BENVi_HwdescNodeHwlocCousinIdxCheck(sockobj);
-	nobj = hwloc_get_nbobjs_by_type(hwtopology, sockobj->type);
 	isset=1;
 	if (hasAssignInfo) {
 	    /* Note that the os_index is not necessarily the socket
 	       number (on DeltaAI, os_index was 2384 for a dual socket
 	       Grace-Grace node */
-	    addfullobj(hwc, BENV_HWDESC_SOCKET, sockobj->os_index, nobj,
-		       -1, nobj, -1, nobj,
+	    addfullobj(hwc, BENV_HWDESC_SOCKET, sockobj->os_index, nsocket,
+		       sockobj->logical_index, nsocket,
 		       BENV_HWDESC_CONFIG_HWLOC, BENV_HWDESC_ASSIGN_HWLOC);
 	}
 	else {
-	    addfullobj(hwc, BENV_HWDESC_SOCKET, -1, nobj,
-		       -1, nobj, -1, nobj,
+	    addfullobj(hwc, BENV_HWDESC_SOCKET, -1, nsocket, -1, nsocket,
 		       BENV_HWDESC_CONFIG_HWLOC, BENV_HWDESC_ASSIGN_UNKNOWN);
 	}
     }
     if (numaobj) {
-	// BENVi_HwdescNodeHwlocCousinIdxCheck(numaobj);
 	/* NUMA is from NUMANODE, so number is relative to node, not socket */
-	nobj = hwloc_get_nbobjs_by_type(hwtopology, numaobj->type);
 	isset=1;
 	if (hasAssignInfo) {
-	    int pnuma = numaobj->os_index;
-	    if (nnuma <= 0) {
-		printf("Unexpected values for nnuma=%d, nsocket=%d\n",
-		       nnuma, nsocket);
-		printf("type = %d(%s), ", numaobj->type,
-			hwloc_obj_type_string(numaobj->type));
-	    }
-	    else {
-		pnuma = pnuma % nnuma;
-		//printf("NUMA: nobj=%d, nnuma=%d\n", nobj, nnuma);
-		addfullobj(hwc, BENV_HWDESC_NUMA, numaobj->os_index, nobj,
-			   pnuma, nnuma, numaobj->os_index, nobj,
-			   BENV_HWDESC_CONFIG_HWLOC, BENV_HWDESC_ASSIGN_HWLOC);
-	    }
+	    addfullobj(hwc, BENV_HWDESC_NUMA, numaobj->os_index, nnuma,
+		       numaobj->logical_index, nnuma,
+		       BENV_HWDESC_CONFIG_HWLOC, BENV_HWDESC_ASSIGN_HWLOC);
 	}
 	else {
-	    addfullobj(hwc, BENV_HWDESC_NUMA, -1, nobj,
-		       -1, nnuma, -1, nobj,
+	    addfullobj(hwc, BENV_HWDESC_NUMA, -1, nnuma, -1, nnuma,
 		       BENV_HWDESC_CONFIG_HWLOC, BENV_HWDESC_ASSIGN_UNKNOWN);
 	}
-	//printf("Setting numa in hwdesc with nobj=%d and nnuma=%d\n", nobj, nnuma);
     }
     if (coreobj) {
 	/* hwloc doesn't provide an os_index over the node for core -
 	   at least in some tests, it is over just the socket */
-	// BENVi_HwdescNodeHwlocCousinIdxCheck(coreobj);
-	/* Core is relative to parent, which may be a NUMA group */
-	nobj = hwloc_get_nbobjs_by_type(hwtopology, coreobj->type);
+	/* Core is relative to parent, which may be a Cache (and that may
+	   be related to a NUMA group) */
 	isset=1;
-	/* nobj is almost certainly the same as nodencore */
 	if (hasAssignInfo) {
-	    /* Get cpu id relative to parent */
-	    int pcpu = cpu;
-	    if (ncore > 0) {
-		pcpu = cpu % ncore;
-	    }
-	    else if (nodencore > 0 && nsocket > 0) {
-		pcpu = cpu % (nodencore / nsocket);
-	    }
-	    else
-		printf("Unexpected values for nnuma=%d, nsocket=%d, nodencore=%d\n",
-		       nnuma, nsocket, nodencore);
-	    addfullobj(hwc, BENV_HWDESC_CORE, cpu, nobj,
-		       pcpu, ncore, cpu, nodencore,
-		       BENV_HWDESC_CONFIG_HWLOC, BENV_HWDESC_ASSIGN_SCHEDGETCPU);
+	    /* Use coreobj->os_index?? */
+	    addfullobj(hwc, BENV_HWDESC_CORE, cpu, ncore,
+		       coreobj->logical_index, ncore,
+		       BENV_HWDESC_CONFIG_HWLOC, BENV_HWDESC_ASSIGN_HWLOC);
 	}
 	else {
-	    addfullobj(hwc, BENV_HWDESC_CORE, -1, nobj,
-		       -1, ncore, -1, nodencore,
+	    addfullobj(hwc, BENV_HWDESC_CORE, -1, ncore, -1, ncore,
 		       BENV_HWDESC_CONFIG_HWLOC, BENV_HWDESC_ASSIGN_UNKNOWN);
 	}
     }
@@ -486,7 +415,7 @@ void BENVi_HwdescNodeHwlocPrintInfo(FILE *fp, int cpu)
     fprintf(fp, "HWLOC for core %d\n", cpu);
     fprintf(fp, "Type for HWLOC_OBJ_NUMANODE = %d\n", HWLOC_OBJ_NUMANODE);
 
-    // Walk upward to find socket/package.
+    /* Walk upward to find socket/package. */
     sock = obj;
     while (sock && sock->type != HWLOC_OBJ_SOCKET && sock->parent) {
 	fprintf(fp, "type = %d(%s), ", sock->type, hwloc_obj_type_string(sock->type));
@@ -548,57 +477,31 @@ int BENVi_HwdescNodeHwlocCPUidToLogical(int cpu)
     }
     return -1;
 }
-void addobj(hwdescCtx *hwc, hwdescKind kind, int osidx, int idx, int nobj,
-	    hwdescConfigSrc csrc, hwdescAssignSrc asrc)
-{
-    CDBGFCALLENTERV("osidx=%d, idx=%d, nobj=%d\n", osidx, idx, nobj);
-    hwc->objinfo[hwc->nlevel].nodenobj   = nobj;
-    hwc->objinfo[hwc->nlevel].nodeobjidx = osidx;
-    hwc->objinfo[hwc->nlevel].kind       = kind;
-    hwc->objinfo[hwc->nlevel].csrc       = csrc;
-    if (idx >= 0) {
-	hwc->objinfo[hwc->nlevel].nobj   = nobj;
-	hwc->objinfo[hwc->nlevel].objidx = idx;
-	hwc->objinfo[hwc->nlevel].asrc   = asrc;
-    }
-    hwc->nlevel++;
-    CDBGFCALLEXIT;
-}
 void addfullobj(hwdescCtx *hwc, hwdescKind kind, int rawidx, int rawnobj,
-		int idx, int nobj, int nodeidx, int nodenobj,
+		int idx, int nobj,
 		hwdescConfigSrc csrc, hwdescAssignSrc asrc)
 {
     int n=hwc->nlevel;
-    CDBGFCALLENTERV("raw(idx=%d,n=%d), idx=%d, nobj=%d, node(idx=%d,n=%d)\n",
-		    rawidx, rawnobj, idx, nobj, nodeidx, nodenobj);
-    hwc->objinfo[n].nodenobj   = nodenobj;
+    CDBGFCALLENTERV("raw(idx=%d,n=%d), idx=%d, nobj=%d\n",
+		    rawidx, rawnobj, idx, nobj);
     hwc->objinfo[n].nobj       = nobj;
     hwc->objinfo[n].rawnobj    = rawnobj;
     hwc->objinfo[n].kind       = kind;
     hwc->objinfo[n].csrc       = csrc;
     if (rawidx >= 0) {
-	hwc->objinfo[n].nodeobjidx = nodeidx;
 	hwc->objinfo[n].rawobjidx  = rawidx;
     }
     if (idx >= 0) {
  	hwc->objinfo[n].objidx = idx;
     }
-    if (idx >= 0 || rawidx >= 0 || nodeidx >= 0)
+    if (idx >= 0 || rawidx >= 0)
 	hwc->objinfo[n].asrc   = asrc;
     hwc->nlevel++;
+    CDBGV(GETDESC,BASIC,"HWDESC: Added level %d with object idx=%d nobj=%d(raw=%d,%d) for %s\n",
+	  hwc->nlevel-1, idx, nobj, rawidx, rawnobj, BENV_HwdescKindStr(kind));
     CDBGFCALLEXIT;
 }
-#if 0
-// Here are the fields in hwdesc to set:
-    int nobj,         /* Number of objects with the same parent */
-	objidx;       /* Number of this object in [0,nobj) */
-    /* The next two only apply to objects within a node, such as sockets,
-       NUMA domains, or cores. Ignored if not within a node. */
-    int nodenobj,     /* Number of objects on the same node */
-	nodeobjidx;   /* Number of this object in [0,nodeobjidx) */
-    int rawnobj,      /* Raw value provided by csrc */
-	rawobjidx;    /* Raw value provided by asrc */
-#endif
+
 int BENVi_HwdescNodeHwlocSiblingCount(hwloc_obj_t obj)
 {
     hwloc_obj_t nobj;
@@ -615,7 +518,9 @@ int BENVi_HwdescNodeHwlocSiblingCount(hwloc_obj_t obj)
     }
     return sibcount;
 }
-// Temp routine to look at os_index
+
+#if 0
+// Debuging routine to look at os_index. Not currently used.
 int BENVi_HwdescNodeHwlocCousinIdxCheck(hwloc_obj_t obj)
 {
     hwloc_obj_t nobj;
@@ -663,6 +568,7 @@ int BENVi_HwdescNodeHwlocCousinIdxCheck(hwloc_obj_t obj)
     }
     return rc;
 }
+#endif
 
 int BENVi_HwdescNodeHwlocCousinCount(hwloc_obj_t obj)
 {
@@ -680,7 +586,37 @@ int BENVi_HwdescNodeHwlocCousinCount(hwloc_obj_t obj)
     }
     return cousincount;
 }
-#endif /* HWLOC */
+static int hwloc_logicalindexofcpu(hwloc_topology_t hw)
+{
+    hwloc_cpuset_t cpuset;
+    hwloc_obj_t obj;
+    char *cpuset_str;
+
+    // Get the CPU binding of the calling process
+    cpuset = hwloc_bitmap_alloc();
+    hwloc_get_cpubind(hw, cpuset, HWLOC_CPUBIND_PROCESS);
+
+    // Get the OS index of the bound CPU
+    int os_index = hwloc_bitmap_first(cpuset);
+
+#if 0
+    hwloc_bitmap_asprintf(&cpuset_str, cpuset);
+    fprintf(stdout, "os_index of cpuset is %d, cpuset=%d\n",
+	    os_index, cpuset_str);
+    free(cpuset_str);
+#endif
+
+    // Retrieve the logical index using the OS index
+    obj = hwloc_get_pu_obj_by_os_index(hw, os_index);
+    int logical_index = obj->logical_index;
+
+    // Clean up
+    hwloc_bitmap_free(cpuset);
+    return logical_index;
+}
+
+
+#endif /* HAVE_HWLOC */
 
 #ifdef HAVE_NUMA_H
 #include <numa.h>
@@ -688,6 +624,21 @@ static int numa_initialized=0;
 /* Should check for HAVE_NUMA_NUM_CONFIGURED_NODES */
 /* FIXME: Add as an option in NodeInfo, especially if no numa information
    available */
+/*@ BENV_HwdescNodeConfigNumainfo - Add NUMA information to an hwdescCtx
+
+Input Parameters:
+. context - Ignored in this routine
+
+Input/Output Parameters
+- hwc - An hwdescCtx. It may already contain some information about the job.
+   See notes below.
+
+.N returnvalue
+
+Notes:
+If numa.h is avaiable, this routine attempts to insert information about
+NUMA regions within a socket into the hwdescCtx structure.
+  @*/
 int BENV_HwdescNodeConfigNumainfo(void *context, hwdescCtx *hwc)
 {
     int totalnuma=-1, rc, i, j;
@@ -711,7 +662,7 @@ int BENV_HwdescNodeConfigNumainfo(void *context, hwdescCtx *hwc)
     for (i=0; i<hwc->nlevel; i++) {
 	if (hwc->objinfo[i].kind == BENV_HWDESC_NUMA) {
 	    /* Already have an entry; check if count is available */
-	    if (hwc->objinfo[i].nodenobj <= 0) {
+	    if (hwc->objinfo[i].nobj <= 0) {
 		break;
 	    }
 	    else return 1;
@@ -730,10 +681,8 @@ int BENV_HwdescNodeConfigNumainfo(void *context, hwdescCtx *hwc)
     /* Add NUMA regions. Note that the CORE (i+1 entry) must be updated
        to have the correct cores/parent, and compute numa relative to
        parent (i-1 entry). */
-    hwc->objinfo[i].nodenobj   = totalnuma;
     hwc->objinfo[i].rawnobj    = totalnuma;
     hwc->objinfo[i].nobj       = totalnuma / hwc->objinfo[i-1].nobj;
-    hwc->objinfo[i].nodeobjidx = -1;
     hwc->objinfo[i].objidx     = -1;
     hwc->objinfo[i].rawobjidx  = -1;
     hwc->objinfo[i].kind       = BENV_HWDESC_NUMA;
@@ -757,7 +706,7 @@ int BENV_HwdescNodeConfigNumainfo(void *context, hwdescCtx *hwc)
     CDBGFCALLEXIT;
     return 0;
 }
-#endif
+#endif /* HAVE_HUMA_H */
 
 #ifdef HAVE_PROC_CPUINFO
 /*@ BENV_HwdescNodeConfigCpuinfo - Use proc/cpuinfo to update hwdesc configuration
@@ -782,8 +731,25 @@ int BENV_HwdescNodeConfigCpuinfo(void *context, hwdescCtx *hwc)
 {
     return -1;
 }
-#endif
+#endif /* HAVE_PROC_CPUINFO */
 
+/*@
+  BENV_HwdescNodeConfigParm - Add the node configuration to an hwdescCtx from an hwdescParms structure
+
+Input Parameters:
+. parms - An HwdesdParm context. See notes below.
+
+Input/Output Parameters
+- hwc - An hwdescCtx. It may already contain some information about the job.
+   See notes below.
+
+.N returnvalue
+
+Notes:
+This adds node information, such as socket, NUMA regions, and cores, to an
+'hwdescCtx', using information in 'parms'. That information may have been
+provided by command line parameters or environment variables.
+  @*/
 int BENV_HwdescNodeConfigParm(hwdescParms *parms, hwdescCtx *hwc)
 {
     int nsocket=1, /* Default is one socket */
@@ -811,10 +777,9 @@ int BENV_HwdescNodeConfigParm(hwdescParms *parms, hwdescCtx *hwc)
 	else {
 	    /* Note collinfo is unset */
 	    int corepernuma = ncore;
-	    addnodeconfignew(nsocket, nnuma*nsocket, ncore*nnuma*nsocket,
-			     nsocket,  nnuma, ncore, // relative to parent
-			     nsocket, nnuma, corepernuma,
-			     hwc, BENV_HWDESC_CONFIG_GIVEN);
+	    addnodeconfig(nsocket, nnuma*nsocket, ncore*nnuma*nsocket,
+			  nsocket, nnuma, corepernuma,
+			  hwc, BENV_HWDESC_CONFIG_GIVEN);
 	    rc = 0;
 	}
     }
@@ -902,10 +867,10 @@ Input/Output Parameter:
 Notes:
 Adds information about the node resources (e.g., socket, NUMA, or core)
 used by the process. There must already be configuration information for
-those resources in the 'hwc' (see BENV_HwdescNodeConfigXXX routines).
+those resources in the 'hwc' (see 'BENV_HwdescNodeConfigXXX' routines).
 Information is added to the 'objinfo' fields.
 
-Only sets values is the assignment source is 'BENV_HWDESC_ASSIGN_UNKNOWN'.
+Only sets values if the assignment source is 'BENV_HWDESC_ASSIGN_UNKNOWN'.
   @*/
 int BENV_HwdescNodeInfoGetcpu(hwdescParms *parms, hwdescCtx *hwc)
 {
@@ -921,15 +886,15 @@ int BENV_HwdescNodeInfoGetcpu(hwdescParms *parms, hwdescCtx *hwc)
 	    if (hwc->objinfo[i].asrc != BENV_HWDESC_ASSIGN_UNKNOWN) continue;
 	    switch (hwc->objinfo[i].kind) {
 	    case BENV_HWDESC_NUMA:
-		hwc->objinfo[i].nodeobjidx = numanum;
-		hwc->objinfo[i].rawobjidx  = numanum;
-		hwc->objinfo[i].asrc       = BENV_HWDESC_ASSIGN_GETCPU;
+		hwc->objinfo[i].objidx    = numanum;
+		hwc->objinfo[i].rawobjidx = numanum;
+		hwc->objinfo[i].asrc      = BENV_HWDESC_ASSIGN_GETCPU;
 		isset = 1;
 		break;
 	    case BENV_HWDESC_CORE:
-		hwc->objinfo[i].nodeobjidx = cpunum;
-		hwc->objinfo[i].rawobjidx  = cpunum;
-		hwc->objinfo[i].asrc       = BENV_HWDESC_ASSIGN_GETCPU;
+		hwc->objinfo[i].objidx    = cpunum;
+		hwc->objinfo[i].rawobjidx = cpunum;
+		hwc->objinfo[i].asrc      = BENV_HWDESC_ASSIGN_GETCPU;
 		isset = 1;
 		break;
 	    default:
@@ -949,7 +914,7 @@ int BENV_HwdescNodeInfoGetcpu(hwdescParms *parms, hwdescCtx *hwc)
     CDBGFCALLEXIT;
     return rc;
 }
-#endif
+#endif /* HAVE_GETCPU */
 
 #ifdef HAVE_SCHED_GETCPU
 #ifndef HAVE_GETCPU
@@ -1006,16 +971,16 @@ int BENV_HwdescNodeInfoSchedgetcpu(hwdescParms *parms, hwdescCtx *hwc)
 	for (i=0; i<hwc->nlevel; i++) {
 	    if (hwc->objinfo[i].asrc != BENV_HWDESC_ASSIGN_UNKNOWN) continue;
 	    if (hwc->objinfo[i].kind == BENV_HWDESC_CORE) {
-		hwc->objinfo[i].nodeobjidx = cpunum;
-		hwc->objinfo[i].rawobjidx  = cpunum;
-		hwc->objinfo[i].asrc = BENV_HWDESC_ASSIGN_SCHEDGETCPU;
+		hwc->objinfo[i].objidx    = cpunum;
+		hwc->objinfo[i].rawobjidx = cpunum;
+		hwc->objinfo[i].asrc      = BENV_HWDESC_ASSIGN_SCHEDGETCPU;
 		isset = 1;
 		break;
 	    }
 	    if (hwc->objinfo[i].kind == BENV_HWDESC_NUMA) {
-		hwc->objinfo[i].nodeobjidx = numanum;
-		hwc->objinfo[i].rawobjidx  = numanum;
-		hwc->objinfo[i].asrc = BENV_HWDESC_ASSIGN_NUMAGETNODE;
+		hwc->objinfo[i].objidx    = numanum;
+		hwc->objinfo[i].rawobjidx = numanum;
+		hwc->objinfo[i].asrc      = BENV_HWDESC_ASSIGN_NUMAGETNODE;
 		isset = 1;
 		/* NUMA ahead of core in list, so continue */
 	    }
@@ -1039,7 +1004,7 @@ int BENV_HwdescNodeInfoSchedgetcpu(hwdescParms *parms, hwdescCtx *hwc)
     CDBGFCALLEXIT;
     return rc;
 }
-#endif
+#endif /* HAVE_SCHED_GETCPU */
 
 /* Given a rank and a policy, fill out the node info.
    Policy assumes just socket mapping?
@@ -1163,8 +1128,7 @@ parms.nonnode=%d, parms.rank=%d, parms.nobjs=%d,%d,%d,%d\n",
 	goto fn_fail;
     }
 
-    blocksocket = BENVi_GetBlocksizeFromString(policy, &loc,
-					       np/nsocket);
+    blocksocket = BENVi_GetBlocksizeFromString(policy, &loc, np/nsocket);
     if (blocksocket <= 0) {
 	fprintf(stderr, "breaking from GetBlocksize policy[%d] = %s = %d\n",
 		    loc, &policy[loc], blocksocket);
@@ -1224,20 +1188,17 @@ parms.nonnode=%d, parms.rank=%d, parms.nobjs=%d,%d,%d,%d\n",
 	case BENV_HWDESC_SOCKET:
 	    hwc->objinfo[i].objidx     = sockidx;
 	    hwc->objinfo[i].rawobjidx  = sockidx;
-	    hwc->objinfo[i].nodeobjidx = sockidx;
 	    hwc->objinfo[i].asrc       = BENV_HWDESC_ASSIGN_POLICY;
 	    isset = 1;
 	    break;
 	case BENV_HWDESC_NUMA:
 	    hwc->objinfo[i].objidx    = numaidx;
 	    hwc->objinfo[i].rawobjidx = numaidx;
-	    /* FIXME: Need nodeobjidx; need socket idx */
 	    hwc->objinfo[i].asrc      = BENV_HWDESC_ASSIGN_POLICY;
 	    isset = 1;
 	    break;
 	case BENV_HWDESC_CORE:
 	    /* FIXME: objidx needs to be relative to NUMA. Is it? */
-	    /* FIXME: nodeobjidx needs numaidx and socket idx */
 	    hwc->objinfo[i].objidx    = coreidx;
 	    hwc->objinfo[i].rawobjidx = coreidx;
 	    hwc->objinfo[i].asrc      = BENV_HWDESC_ASSIGN_POLICY;
@@ -1309,73 +1270,25 @@ int BENV_HwdescNodeGetInfo(int flags, hwdescParms *parms, hwdescCtx *hwc)
 	rc = BENV_HwdescNodeInfoPolicy(parms, hwc);
     }
 
-#if 0
-    printf("rc = %d near end of get info\n", rc); fflush(stdout);
-    if (rc == 0)
-	rc = BENV_HwdescNodeSetCollinfo(hwc);
-#endif
     CDBGFCALLEXIT;
     return rc;
 }
 
-#if 0
-static void addnodeinfo(int nsocket, int nnuma, int ncore, hwdescCtx *hwc,
-    hwdescConfigSrc csrc)
-{
-    /* Add socket */
-    hwc->objinfo[hwc->nlevel].nobj = nsocket;
-    hwc->objinfo[hwc->nlevel].objidx = -1;
-    hwc->objinfo[hwc->nlevel].kind = BENV_HWDESC_SOCKET;
-    hwc->objinfo[hwc->nlevel].csrc = csrc;
-    hwc->nlevel++;
-
-    if (nnuma > 0) {
-	/* Add NUMA regions */
-	/* NUMA information is optional. getcpu will return numa
-	   idx */
-	hwc->objinfo[hwc->nlevel].nobj = nnuma;
-	hwc->objinfo[hwc->nlevel].objidx = -1;
-	hwc->objinfo[hwc->nlevel].kind = BENV_HWDESC_NUMA;
-	hwc->objinfo[hwc->nlevel].csrc = csrc;
-	hwc->nlevel++;
-    }
-
-    /* Add cores/socket */
-    hwc->objinfo[hwc->nlevel].nobj = ncore;
-    hwc->objinfo[hwc->nlevel].objidx = -1;
-    hwc->objinfo[hwc->nlevel].kind = BENV_HWDESC_CORE;
-    hwc->objinfo[hwc->nlevel].csrc = csrc;
-    hwc->nlevel++;
-
-    const char *cname = BENV_HwdescConfigStr(csrc);
-    if (hwc->source) {
-	hwc->source = BENV_StringApp(hwc->source, 2, "; ", cname);
-    }
-    else {
-	hwc->source = strdup(cname);
-    }
-}
-#endif
-
 /* Values are all per node, not per parent object.
    Add, not updates, entries */
 /* Only add if "raw" value is > 0 */
-static void addnodeconfignew(int nodensock, int nodennuma, int nodencore,
-			     int nsock, int nnuma, int ncore,
-			     int rawnsock, int rawnnuma, int rawncore,
-			     hwdescCtx *hwc, hwdescConfigSrc csrc)
+static void addnodeconfig(int nsock, int nnuma, int ncore,
+			  int rawnsock, int rawnnuma, int rawncore,
+			  hwdescCtx *hwc, hwdescConfigSrc csrc)
 {
     CDBGFCALLENTERV("nsocket=%d, nnuma=%d, ncore=%d\n", rawnsock,
 		    rawnnuma, rawncore);
     /* Add socket */
     if (rawnsock > 0) {
 	hwc->objinfo[hwc->nlevel].rawnobj = rawnsock;
-	if (nodensock > 0)
-	    hwc->objinfo[hwc->nlevel].nodenobj = nodensock;
 	if (nsock > 0)
 	    hwc->objinfo[hwc->nlevel].nobj   = nsock;
 	hwc->objinfo[hwc->nlevel].objidx     = -1;
-	hwc->objinfo[hwc->nlevel].nodeobjidx = -1;
 	hwc->objinfo[hwc->nlevel].rawobjidx  = -1;
 	hwc->objinfo[hwc->nlevel].kind       = BENV_HWDESC_SOCKET;
 	hwc->objinfo[hwc->nlevel].csrc       = csrc;
@@ -1387,12 +1300,9 @@ static void addnodeconfignew(int nodensock, int nodennuma, int nodencore,
 	/* NUMA information is optional. getcpu will return numa
 	   idx */
 	hwc->objinfo[hwc->nlevel].rawnobj = rawnnuma;
-	if (nodennuma > 0)
-	    hwc->objinfo[hwc->nlevel].nodenobj   = nodennuma;
 	if (nnuma > 0)
 	    hwc->objinfo[hwc->nlevel].nobj   = nnuma;
 	hwc->objinfo[hwc->nlevel].objidx     = -1;
-	hwc->objinfo[hwc->nlevel].nodeobjidx = -1;
 	hwc->objinfo[hwc->nlevel].rawobjidx  = -1;
 	hwc->objinfo[hwc->nlevel].kind       = BENV_HWDESC_NUMA;
 	hwc->objinfo[hwc->nlevel].csrc       = csrc;
@@ -1402,12 +1312,9 @@ static void addnodeconfignew(int nodensock, int nodennuma, int nodencore,
     /* Add cores/socket */
     if (rawncore > 0) {
 	hwc->objinfo[hwc->nlevel].rawnobj = rawncore;
-	if (nodencore > 0)
-	    hwc->objinfo[hwc->nlevel].nodenobj   = nodencore;
 	if (ncore > 0)
 	    hwc->objinfo[hwc->nlevel].nobj   = ncore;
 	hwc->objinfo[hwc->nlevel].objidx     = -1;
-	hwc->objinfo[hwc->nlevel].nodeobjidx = -1;
 	hwc->objinfo[hwc->nlevel].rawobjidx  = -1;
 	hwc->objinfo[hwc->nlevel].kind       = BENV_HWDESC_CORE;
 	hwc->objinfo[hwc->nlevel].csrc       = csrc;
@@ -1423,50 +1330,6 @@ static void addnodeconfignew(int nodensock, int nodennuma, int nodencore,
     }
     CDBGFCALLEXIT;
 }
-#if 0
-static void addnodeconfig(int nsocket, int nnuma, int ncore, hwdescCtx *hwc,
-    hwdescConfigSrc csrc)
-{
-    CDBGFCALLENTERV("nsocket=%d, nnuma=%d, ncore=%d\n", nsocket, nnuma, ncore);
-    /* Add socket */
-    if (nsocket > 0) {
-	hwc->objinfo[hwc->nlevel].nodenobj   = nsocket;
-	hwc->objinfo[hwc->nlevel].nodeobjidx = -1;
-	hwc->objinfo[hwc->nlevel].kind       = BENV_HWDESC_SOCKET;
-	hwc->objinfo[hwc->nlevel].csrc       = csrc;
-	hwc->nlevel++;
-    }
-
-    if (nnuma > 0) {
-	/* Add NUMA regions */
-	/* NUMA information is optional. getcpu will return numa
-	   idx */
-	hwc->objinfo[hwc->nlevel].nodenobj   = nnuma;
-	hwc->objinfo[hwc->nlevel].nodeobjidx = -1;
-	hwc->objinfo[hwc->nlevel].kind       = BENV_HWDESC_NUMA;
-	hwc->objinfo[hwc->nlevel].csrc       = csrc;
-	hwc->nlevel++;
-    }
-
-    /* Add cores/socket */
-    if (ncore > 0) {
-	hwc->objinfo[hwc->nlevel].nodenobj   = ncore;
-	hwc->objinfo[hwc->nlevel].nodeobjidx = -1;
-	hwc->objinfo[hwc->nlevel].kind       = BENV_HWDESC_CORE;
-	hwc->objinfo[hwc->nlevel].csrc       = csrc;
-	hwc->nlevel++;
-    }
-
-    const char *cname = BENV_HwdescConfigStr(csrc);
-    if (hwc->source) {
-	hwc->source = BENV_StringApp(hwc->source, 2, "; ", cname);
-    }
-    else {
-	hwc->source = strdup(cname);
-    }
-    CDBGFCALLEXIT;
-}
-#endif
 
 /*@
   BENV_HwdescNodeGetSockNumaCore - Get information on the socket, NUMA region, and core from and hwdescCtx
@@ -1520,9 +1383,10 @@ or 'BENV_HwdescNodeGetInfo'
 Input/Output Parameter:
 . hwc - An hwdescCtx for the process
 
+.N returnvalue
+
 Notes:
 This routine adds information about the hardware on a node to an 'hwdescCtx'.
-
 
 See also:
 BENV_HwdescNodeGetConfig, BENV_HwdescNodeGetInfo
@@ -1581,6 +1445,21 @@ int BENV_HwdescGetNodeDesc(hwdescCtx *hwc, hwdescParms *parms, int flags)
  * A parent communicator 'pcomm' is provided in case none of the
  * entries has a communicator.
  */
+/*@ BENV_HwdescNodeSetCollinfo - Set the collinfo fields in an hwdescCtx for node information
+
+Input Parameter:
+. pcomm - A communicator for all processes that are calling this routine.
+
+Input/Output Parameters
+. hwc - An hwdescCtx. It may already contain some information about the job.
+   See notes below.
+
+.N returnvalue
+
+Notes:
+This routine creates the information for the 'collinfo' field in the
+'hwdescCtx'.
+  @*/
 int BENV_HwdescNodeSetCollinfo(MPI_Comm pcomm, hwdescCtx *hwc)
 {
     int startlevel, i, rc = 0;
@@ -1640,64 +1519,11 @@ and assignment of resources.
   @*/
 int BENV_HwdescNodeNormalize(hwdescCtx *hwc)
 {
-#if 1
     CDBGFCALLENTER;
-//    printf("Running HwdescNodeNormalize\n"); fflush(stdout);
+
     BENV_HwdescNodeNormalizeConfig(hwc);
     BENV_HwdescNodeNormalizeAssign(hwc);
-#else
-    int numalev=-1, corelev=-1;
-    int nsocket=0, nnuma=0, ncore=0, i;
-    /* This relies on the object being correctly ordered within the
-       hwc->objinfo description */
-    for (i=0; i<hwc->nlevel; i++) {
-	switch (hwc->objinfo[i].kind) {
-	case BENV_HWDESC_SOCKET:
-	    if (hwc->objinfo[i].nodenobj > 0)
-		nsocket = hwc->objinfo[i].nodenobj;
-	    else if (hwc->objinfo[i].nobj > 0)
-		nsocket = hwc->objinfo[i].nobj;
-	    break;
-	case BENV_HWDESC_NUMA:
-	    numalev = i;
-	    if (hwc->objinfo[i].nodenobj > 0)
-		nnuma = hwc->objinfo[i].nodenobj;
-	    break;
-	case BENV_HWDESC_CORE:
-	    corelev = i;
-	    if (hwc->objinfo[i].nodenobj > 0)
-		ncore = hwc->objinfo[i].nodenobj;
-	    break;
-	default:
-	}
-    }
-    /* Normalize the numa and core counts */
-    if (nsocket < 0)
-	return -1;
-    if (numalev >= 0 && hwc->objinfo[numalev].nobj <= 0) {
-	CDBGV(GETNODEINFO,DETAIL,"Normalizing nnuma=%d by %d sockets\n",
-	      nnuma, nsocket);
-	nnuma /= nsocket;
-	hwc->objinfo[numalev].nobj = nnuma;
-	if (hwc->objinfo[numalev].objidx <= 0)
-	    hwc->objinfo[numalev].objidx =
-		hwc->objinfo[numalev].nodeobjidx % nnuma;
-    }
-    if (corelev >= 0 && hwc->objinfo[corelev].nobj <= 0) {
-	CDBGV(GETNODEINFO,DETAIL,"Normalizing ncore=%d by %d sockets\n",
-	      ncore, nsocket);
-	ncore /= nsocket;
-	if (nnuma) {
-	    CDBGV(GETNODEINFO,DETAIL,"Normalizing ncore=%d by %d NUMAs\n",
-		  ncore, nnuma);
-	    ncore /= nnuma;
-	}
-	hwc->objinfo[corelev].nobj = ncore;
-	if (hwc->objinfo[corelev].objidx <= 0)
-	    hwc->objinfo[corelev].objidx =
-		hwc->objinfo[corelev].nodeobjidx % ncore;
-    }
-#endif
+
     CDBGFCALLEXIT;
     return 0;
 }
@@ -1731,20 +1557,14 @@ int BENV_HwdescNodeNormalizeConfig(hwdescCtx *hwc)
 	switch (hwc->objinfo[i].kind) {
 	case BENV_HWDESC_SOCKET:
 	    socklev = i;
-	    if (hwc->objinfo[i].nodenobj > 0)
-		nsocket = hwc->objinfo[i].nodenobj;
-	    else if (hwc->objinfo[i].nobj > 0)
+	    if (hwc->objinfo[i].nobj > 0)
 		nsocket = hwc->objinfo[i].nobj;
 	    break;
 	case BENV_HWDESC_NUMA:
 	    numalev = i;
-	    if (hwc->objinfo[i].nodenobj > 0)
-		nnuma = hwc->objinfo[i].nodenobj;
 	    break;
 	case BENV_HWDESC_CORE:
 	    corelev = i;
-	    if (hwc->objinfo[i].nodenobj > 0)
-		ncore = hwc->objinfo[i].nodenobj;
 	    break;
 	default:
 	}
@@ -1815,20 +1635,14 @@ int BENV_HwdescNodeNormalizeAssign(hwdescCtx *hwc)
 	switch (hwc->objinfo[i].kind) {
 	case BENV_HWDESC_SOCKET:
 	    socklev = i;
-	    if (hwc->objinfo[i].nodenobj > 0)
-		nsocket = hwc->objinfo[i].nodenobj;
-	    else if (hwc->objinfo[i].nobj > 0)
+	    if (hwc->objinfo[i].nobj > 0)
 		nsocket = hwc->objinfo[i].nobj;
 	    break;
 	case BENV_HWDESC_NUMA:
 	    numalev = i;
-//	    if (hwc->objinfo[i].nodenobj > 0)
-//		nnuma = hwc->objinfo[i].nodenobj;
 	    break;
 	case BENV_HWDESC_CORE:
 	    corelev = i;
-//	    if (hwc->objinfo[i].nodenobj > 0)
-//		ncore = hwc->objinfo[i].nodenobj;
 	    break;
 	default:
 	}
@@ -1846,52 +1660,64 @@ int BENV_HwdescNodeNormalizeAssign(hwdescCtx *hwc)
     }
     if (hwc->objinfo[socklev].objidx < 0) {
 	CDBG(GETNODEINFO,DETAIL,"Setting socket idx");
-	if (hwc->objinfo[socklev].nodeobjidx >= 0) {
-	    CDBGV(GETNODEINFO,DETAIL,"Setting socket idx = %d\n",
-		  hwc->objinfo[socklev].nodeobjidx);
-	    hwc->objinfo[socklev].objidx = hwc->objinfo[socklev].nodeobjidx;
-	}
-	else if (corelev >= 0) {
+	if (corelev >= 0) {
 	    /* use the number of cores, the running core number, and the
 	       number of sockets to determine the socket */
 	    /* Corespersock must be the absolute number, so that the core
 	     number (objidx) is in the range [0,nsockets*corespersock) */
-	    int corespersock = hwc->objinfo[corelev].nodenobj /
-		hwc->objinfo[socklev].nodenobj;
-	    int socknum = hwc->objinfo[corelev].nodeobjidx / corespersock;
+	    int nsock = hwc->objinfo[socklev].nobj;
+	    int corespersock, socknum;
+	    /* Check for corespersock = 0 */
+	    corespersock = 0;
+	    if (nsock > 0) {
+		corespersock = hwc->objinfo[corelev].nobj / nsock;
+	    }
+	    socknum = -1;
+	    if (corespersock > 0) {
+		socknum = hwc->objinfo[corelev].rawobjidx / corespersock;
+	    }
+	    if (socknum == -1 || corespersock == 0) {
+		/* TEMP: Output diagnostic information */
+		printf("In %s line %d, cores or sockets corrupt:\n",
+		       __FILE__, __LINE__);
+		BENV_HwdescPrintLocal(stdout, hwc, "debug-");
+	    }
+
 	    if (socknum >= hwc->objinfo[socklev].nobj) {
-		fprintf(stderr, "Warning: Computed socket number %d >= number of sockets %d.\n", socknum, hwc->objinfo[socklev].nobj);
-		fprintf(stderr, "cores nodeobjidx = %d, nodenobj = %d, sock nodenobj = %d\n",
-			hwc->objinfo[corelev].nodeobjidx,
-			hwc->objinfo[corelev].nodenobj,
-			hwc->objinfo[socklev].nodenobj);
+		fprintf(stderr, "Warning: Computed socket number %d >= number of sockets %d.\n",
+			socknum, hwc->objinfo[socklev].nobj);
+		fprintf(stderr, "cores objidx = %d, nobj = %d, sock nobj = %d\n",
+			hwc->objinfo[corelev].objidx,
+			hwc->objinfo[corelev].nobj,
+			hwc->objinfo[socklev].nobj);
 		fprintf(stderr, "Cores per socket = %d is probably wrong\nForcing socket number in range\n",
 			corespersock);
 		socknum = hwc->objinfo[socklev].nobj-1;
 	    }
-	    hwc->objinfo[socklev].objidx     = socknum;
-	    hwc->objinfo[socklev].nodeobjidx = socknum;
+	    if (socknum >= 0) {
+		hwc->objinfo[socklev].objidx     = socknum;
+	    }
 	}
     }
     if (numalev >= 0 && hwc->objinfo[numalev].objidx < 0) {
-	int numaidx = hwc->objinfo[numalev].nodeobjidx;
+	int numaidx = hwc->objinfo[numalev].rawobjidx;
 	CDBGV(GETNODEINFO,DETAIL,"Normalizing nnuma idx=%d by %d sockets\n",
 	      numaidx, nsocket);
 	if (hwc->objinfo[numalev].nobj <= 0) {
-	    fprintf(stderr, "Number of NUMA regions %d is <= 0! (nodenobj=%d)\n",
-		    hwc->objinfo[numalev].nobj, hwc->objinfo[numalev].nodenobj);
+	    fprintf(stderr, "Number of NUMA regions %d is <= 0!\n",
+		    hwc->objinfo[numalev].nobj);
 	}
 	else {
 	    hwc->objinfo[numalev].objidx = numaidx % hwc->objinfo[numalev].nobj;
 	}
     }
     if (corelev >= 0 && hwc->objinfo[corelev].objidx < 0) {
-	int coreidx = hwc->objinfo[corelev].nodeobjidx;
+	int coreidx = hwc->objinfo[corelev].rawobjidx;
 	CDBGV(GETNODEINFO,DETAIL,"Normalizing core idx=%d by %d sockets, modulo %d cores (nobj)\n",
 	      coreidx, nsocket, hwc->objinfo[corelev].nobj);
 	if (hwc->objinfo[corelev].nobj <= 0) {
-	    fprintf(stderr, "Number of cores is %d <= 0! (nodenobj=%d)\n",
-		    hwc->objinfo[corelev].nobj, hwc->objinfo[corelev].nodenobj);
+	    fprintf(stderr, "Number of cores is %d <= 0!\n",
+		    hwc->objinfo[corelev].nobj);
 	}
 	else {
 	    hwc->objinfo[corelev].objidx = coreidx % hwc->objinfo[corelev].nobj;
@@ -1901,5 +1727,79 @@ int BENV_HwdescNodeNormalizeAssign(hwdescCtx *hwc)
     }
 
     CDBGFCALLEXIT;
+    return 0;
+}
+
+/*@ BENV_HwlocNodeRawcpu - Get the core and numa id from the OS
+
+Output Parameters:
++ cpunum - CPU (core) number. Relative to node.
+- numanum - NUMA region number. Relative to node.
+
+ @*/
+int BENV_HwlocNodeRawcpu(int *cpunum, int *numanum)
+{
+#if defined(HAVE_GETCPU)
+    int rc;
+    rc = getcpu(cpunum, numanum);
+#elif defined(HAVE_SCHED_GETCPU)
+    *cpunum = sched_getcpu();
+    *numanum = -1;
+#else
+    *cpunum = -1;
+    *numanum = -1;
+#endif
+    return 0;
+}
+
+/* ToDo: Option to replace core raw idx and/or numa rawidx with this number */
+/* ToDo: Make sure creation of MPI structures uses the logical, not raw,
+   numbers */
+
+/*@ BENV_HwlocUpdateCoreNuma - Update the core and numa index values in an
+   hwdesc context
+
+Input Parameters:
++ cpunum - A cpu (core) number. This should be relative to a node
+- numanum - A NUMA number. This should be relative to a node
+
+Input/Output Parameter:
+. hwc - Pointer to hwdescCtx describing the hardware hierarchy
+
+Notes:
+This allows the user to update the 'rawidx' field for the core or NUMA entry
+in an hwdescCtx. For example, 'BENV_HwlocNodeRawcpu' may provide OS-specific
+numbers for the core and NUMA on which the process is running. This is useful
+in case the routine(s) that created the 'hwdescCtx' used only internal numbers;
+'hwloc' is an example that uses internal numbers.
+
+See also:
+BENV_HwlocNodeRawcpu
+
+@*/
+int BENV_HwlocUpdateCoreNuma(hwdescCtx *hwc, int cpunum, int numanum)
+{
+    int isexact, numalevel, corelevel;
+
+    if (numanum >= 0) {
+	BENV_HwdescFindObject(hwc, BENV_HWDESC_NUMA, &numalevel, &isexact);
+	fprintf(stdout, "numalevel = %d, isexact = %d, numanum=%d\n",
+		numalevel, isexact, numanum);
+	if (isexact && numalevel >= 0) {
+	    fprintf(stdout, "Updating hwc->objinfo[%d].rawobjidx\n",
+		    numalevel);
+	    hwc->objinfo[numalevel].rawobjidx = numanum;
+	}
+    }
+    if (cpunum >= 0) {
+	BENV_HwdescFindObject(hwc, BENV_HWDESC_CORE, &corelevel, &isexact);
+	fprintf(stdout, "corelevel = %d, isexact = %d, cpunum=%d\n",
+		corelevel, isexact, cpunum);
+	if (isexact && corelevel >= 0) {
+	    fprintf(stdout, "Updating hwc->objinfo[%d].rawobjidx\n",
+		    corelevel);
+	    hwc->objinfo[corelevel].rawobjidx = cpunum;
+	}
+    }
     return 0;
 }

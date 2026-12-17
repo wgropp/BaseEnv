@@ -24,12 +24,16 @@ static const char *hwdescGetRankList(MPI_Comm comm, MPI_Comm refcomm,
 				     int depth, const char *desc);
 static const char *hwdescline(int indent, int csize, int wrank, int idx,
 			      const char *descstr);
-static const char *getNodeobjidxList(MPI_Comm pcomm, hwdescObjInfo *objinfo);
+static const char*createintliststr(MPI_Comm pcomm, int myval);
 static const char *getSiblingRankList(MPI_Comm comm);
 
 CDBGFCALLDECL;
 CDBGEDECL(PRINTHW);
 
+/* ToDo: Add a process-specific annotation. Could use for OS CPU/NUMA #s.
+   Would appear on last line. If provided, can't cimpress the size one leaves,
+   (Unless used CollPrintFmt)
+*/
 /*@
  BENV_HwdescPrintAll - Generate a printed description of the hwdecsCtx
   description of the system
@@ -82,7 +86,7 @@ int BENV_HwdescPrintAll(FILE *fp, MPI_Comm pcomm, hwdescCtx *hwc,
 Input parameters:
 + fp - File pointer for output
 . hwc - hwdescCtx pointer
-- prefix - String to prefix each output line
+- prefix - String to prefix each output line. May be null.
 
 .N returnvalue
 
@@ -115,12 +119,18 @@ int BENV_HwdescPrintLocal(FILE *fp, hwdescCtx *hwc, const char *prefix)
 	    const char *desc;
 	    if (mpiinfo[i].descstr) desc = mpiinfo[i].descstr;
 	    else desc = BENV_HwdescKindStr(objinfo[i].kind);
-	    fprintf(fp, "%s: [%d] comm(r=%d,size=%d): %s\n",
-		    prefix, i, lrank, lsize, desc);
+	    if (prefix) {
+		fprintf(fp, "%s: ", prefix);
+	    }
+	    fprintf(fp, "[%d] comm(r=%d,size=%d): %s\n",
+		    i, lrank, lsize, desc);
 	}
 	if (mpiinfo[i].nSiblings > 0) {
-	    fprintf(fp, "%s: nleaders = %d, leader idx=%d, parent r=",
-		    prefix, mpiinfo[i].nSiblings, mpiinfo[i].siblingNum);
+	    if (prefix) {
+		fprintf(fp, "%s: ", prefix);
+	    }
+	    fprintf(fp, "\tnleaders = %d, leader idx=%d, parent r=",
+		    mpiinfo[i].nSiblings, mpiinfo[i].siblingNum);
 	    if (mpiinfo[i].leadersInParent) {
 		intlistPtr ilist;
 		char *lstr;
@@ -133,26 +143,18 @@ int BENV_HwdescPrintLocal(FILE *fp, hwdescCtx *hwc, const char *prefix)
 		fputc('\n', fp);
 	    }
 	    else {
-		fputs("(none)\n", fp);
+		fputs("\t(none)\n", fp);
 	    }
 	}
 	/* This is additional information not provided by the older
 	   HwdescPrintCtxLocal
-	   As a special case, it outputs both the nodenobj and nodeobjidx,
-	   if nodenobj is set. This is useful when using the nodeinfo routines
-	   to configure the node portion of a hardware heirarchy.
 	*/
-	if (objinfo[i].nobj > 0 || objinfo[i].nodenobj > 0) {
-	    if (objinfo[i].nodenobj > 0) {
-		fprintf(fp, "%s: objinfo[%d]: node(nobj=%d, objidx=%d), nobjs=%d, objidx=%d, raw(nobj=%d, idx=%d)\n",
-			prefix, i, objinfo[i].nodenobj, objinfo[i].nodeobjidx,
-			objinfo[i].nobj, objinfo[i].objidx,
-			objinfo[i].rawnobj, objinfo[i].rawobjidx);
+	if (objinfo[i].nobj > 0 || objinfo[i].kind != 0) {
+	    if (prefix) {
+		fprintf(fp, "%s: ", prefix);
 	    }
-	    else {
-		fprintf(fp, "%s: objinfo[%d]: nobjs=%d, objidx=%d\n",
-			prefix, i, objinfo[i].nobj, objinfo[i].objidx);
-	    }
+	    fprintf(fp, "\tobjinfo[%d]: nobjs=%d, objidx=%d\n",
+			i, objinfo[i].nobj, objinfo[i].objidx);
 	    fprintf(fp, "\tkind = %s, config source = %s, assign source = %s\n",
 		    BENV_HwdescKindStr(objinfo[i].kind),
 		    BENV_HwdescConfigStr(objinfo[i].csrc),
@@ -162,9 +164,12 @@ int BENV_HwdescPrintLocal(FILE *fp, hwdescCtx *hwc, const char *prefix)
 	    }
 	}
 	else {
-	    fprintf(fp, "%s: objinfo[%d]: nobjs=%d, nodenobj=%d, rawnobj=%d for %s\n",
-		    prefix, i, objinfo[i].nobj, objinfo[i].nodenobj,
-		    objinfo[i].rawnobj, BENV_HwdescKindStr(objinfo[i].kind));
+	    if (prefix) {
+		fprintf(fp, "%s: ", prefix);
+	    }
+	    fprintf(fp, "\tobjinfo[%d]: nobjs=%d, rawnobj=%d for %s\n",
+		    i, objinfo[i].nobj, objinfo[i].rawnobj,
+		    BENV_HwdescKindStr(objinfo[i].kind));
 	}
     }
     fflush(fp);
@@ -327,9 +332,10 @@ static const char *getSiblingRankList(MPI_Comm comm)
     return sblock;
 }
 
-static const char *getNodeobjidxList(MPI_Comm pcomm, hwdescObjInfo *objinfo)
+/* Create a string representing a int contribution from each process in pcomm */
+static const char*createintliststr(MPI_Comm pcomm, int myval)
 {
-    int prank, psize, *hwranks=0, objidx;
+    int prank, psize, *hwranks=0, val;
     char *sblock = 0;
 
     CDBGFCALLENTER;
@@ -338,13 +344,12 @@ static const char *getNodeobjidxList(MPI_Comm pcomm, hwdescObjInfo *objinfo)
 	MPI_Comm_size(pcomm, &psize);
 	hwranks = (int *)malloc(psize * sizeof(int));
 	if (!hwranks) {
-	    BENVi_MallocErr("sibling rank list", psize, "int");
+	    BENVi_MallocErr("intlist for intliststr", psize, "int");
 	    return 0;
 	}
     }
-    objidx = objinfo->nodeobjidx;
-    if (objidx < 0 && objinfo->objidx >= 0) objidx = objinfo->objidx;
-    MPI_Gather(&objidx, 1, MPI_INT, hwranks, 1, MPI_INT, 0, pcomm);
+    val = myval;
+    MPI_Gather(&val, 1, MPI_INT, hwranks, 1, MPI_INT, 0, pcomm);
     if (prank == 0) {
 	intlistPtr ilist;
 	ilist = BENV_UtilCompressIntList(psize, hwranks, -1);
@@ -450,15 +455,38 @@ static const char *hwdescToStr(MPI_Comm pcomm, hwdescObjInfo *objinfo,
 	   order */
 	CDBGV(PRINTHW,DETAIL,"HwdescToStr(%d): getSiblingRankList with comm=%ld for %s\n",
 	      depth, (long)pcomm, origdesc);
-	const char *rmsg1, *rmsg2;
+	const char *rmsg1, *rmsg2, *rmsg3;
 	int prank;
 	MPI_Comm_rank(pcomm, &prank);
 	rmsg1 = getSiblingRankList(pcomm);
-	rmsg2 = getNodeobjidxList(pcomm, &objinfo[0]);
+	rmsg2 = createintliststr(pcomm, objinfo[0].objidx);
+	/* Could check to see if rawobjidx is both != -1 and different from
+	   objidx, and skip is no process has something different */
+	rmsg3 = createintliststr(pcomm, objinfo[0].rawobjidx);
 	/* Only the leadercomm (rank == 0 in pcomm) has any string to return */
 	if (prank == 0) {
+	    char *rmsgnobj=0;
+	    /* Add wrank= before rmsg1? */
+	    if (1) {   // FIXME: Add cvar to control adding the "wrank=" prefix
+		const char *rtmp;
+		rtmp = BENV_StringCat2("wrank=",rmsg1);
+		free((char*)rmsg1);
+		rmsg1=rtmp;
+	    }
 	    rmsg1 = indentstring(rmsg1,depth);
-	    sblock = BENV_StringApp(rmsg1, 5, " (hwid ", rmsg2, ") ", origdesc, "\n");
+	    if (1) {
+		int rnobjlen = 10+12;
+		rmsgnobj = (char *)malloc(rnobjlen);
+		snprintf(rmsgnobj,rnobjlen," of %d; hwid ", objinfo[0].nobj);
+	    }
+	    else {
+		rmsgnobj = strdup("; hwid ");
+	    }
+	    sblock = BENV_StringApp(rmsg1, 7, " (", rmsg2, rmsgnobj,
+				    rmsg3, ") ", origdesc, "\n");
+	    free((char *)rmsg2);free((char *)rmsg3);
+	    if (rmsgnobj) free(rmsgnobj);
+	    // first argument (rmsg1) is freed by indentstring and StringApp
 	    if (!sblock || mpiinfo[0].siblingNum > 0) {
 		CDBGV(PRINTHW,ALL,"HwdescToStr(%d): **Returning in all size one with idx = %d (or memory null)\n",
 		      depth, mpiinfo[0].siblingNum);
@@ -473,11 +501,21 @@ static const char *hwdescToStr(MPI_Comm pcomm, hwdescObjInfo *objinfo,
 	/* Add object number and index */
 	char *newdesc;
 	int odlen = strlen(origdesc), ndlen;
-	ndlen = 2*10 + 7 + odlen;
+	ndlen = 3*10 + 16 + odlen;
 	newdesc = (char *)malloc(ndlen);
 	if (!newdesc) {}
-	snprintf(newdesc, ndlen, "(%d of %d) %s",
-		 objinfo[0].objidx, objinfo[0].nobj, origdesc ? origdesc : "");
+	/* If rawobjidx is interesting, add it */
+	if (objinfo[0].rawobjidx >= 0 &&
+	    objinfo[0].rawobjidx != objinfo[0].objidx) {
+	    snprintf(newdesc, ndlen, "(%d (hwid %d) of %d) %s",
+		     objinfo[0].objidx, objinfo[0].rawobjidx, objinfo[0].nobj,
+		     origdesc ? origdesc : "");
+	}
+	else {
+	    snprintf(newdesc, ndlen, "(%d of %d) %s",
+		     objinfo[0].objidx, objinfo[0].nobj,
+		     origdesc ? origdesc : "");
+	}
 	sblock = hwdescline(depth, csize, wrank, mpiinfo[0].siblingNum,
 			    newdesc);
 	free(newdesc);
@@ -579,11 +617,7 @@ static const char *hwdescGetRankList(MPI_Comm comm, MPI_Comm refcomm,
     CDBGFCALLENTER;
     MPI_Comm_rank(comm, &crank);
     if (crank == 0) {
-#if 0
-	int range[3];
-#else
 	intlistPtr ilist;
-#endif
 	int *rranks, *cranks, csize;
 	MPI_Group cgroup, rgroup;
 
@@ -597,14 +631,6 @@ static const char *hwdescGetRankList(MPI_Comm comm, MPI_Comm refcomm,
 	}
 	for (int i=0; i<csize; i++) cranks[i] = i;
 	MPI_Group_translate_ranks(cgroup, csize, cranks, rgroup, rranks);
-#if 0
-	if (compressListToRange(csize, rranks, range) == 0) {
-	    str = hwdescrange(depth, range, desc);
-	}
-	else {
-	    str = hwdesclist(depth, csize, rranks, desc);
-	}
-#else
 	ilist = BENV_UtilCompressIntList(csize, rranks, -1);
 	str = BENV_UtilIntListToStr(ilist);
 	fflush(stdout);
@@ -612,7 +638,7 @@ static const char *hwdescGetRankList(MPI_Comm comm, MPI_Comm refcomm,
 	if (depth)
 	    str = indentstring(str, depth);
 	BENV_UtilFreeIntList(ilist);
-#endif
+
 	free(rranks);
 	free(cranks);
 	MPI_Group_free(&rgroup);
@@ -708,6 +734,7 @@ int BENV_HwdescPrintTuple(FILE *fp, MPI_Comm comm, hwdescCtx *hwc, int which)
     }
     if (crank == 0) {
 	idxvals = (int *)malloc(nlevels*csize*sizeof(int));
+	if (!idxvals) BENVi_MallocErr("hwdescPrintTuple", nlevels*csize, "int");
 	MPI_Gather(idxs, nlevels, MPI_INT, idxvals, nlevels, MPI_INT, 0, comm);
 	MPI_Reduce(idxs, maxidxs, nlevels, MPI_INT, MPI_MAX, 0, comm);
     }

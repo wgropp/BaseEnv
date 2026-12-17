@@ -4,6 +4,7 @@ gentest
 genwnode
 hwdebug
 hwprint
+hwctest
 ninfo2
 ninfo3
 ninfopolicy
