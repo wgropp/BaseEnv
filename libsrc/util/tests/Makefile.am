@@ -19,7 +19,7 @@ memcudatest_LINK= $(LIBTOOL) $(AM_V_lt) --tag=CC $(AM_LIBTOOLFLAGS) \
 	$(AM_LDFLAGS) $(LDFLAGS) -o $@
 endif
 
-# Tests do not contribut to the documentation, so only a empty target
+# Tests do not contribute to the documentation, so only a empty target
 # is included here
 mandoc:
 htmldoc:
