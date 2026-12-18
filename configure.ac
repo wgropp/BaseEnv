@@ -102,8 +102,8 @@ if test "$enable_cuda" = "yes" ; then
        fi
        CUDA_CFLAGS="$CUDA_CFLAGS -I$CUDA_INSTALL_PATH/include"
        CUDA_LDFLAGS="-L$CUDA_INSTALL_PATH/lib64"
-       CUDA_LIBS="-lcuda -lcudart -lcufft"
-       NVCCFLAGS="$NVCCFLAGS $CUDA_CFLAGS $CUDA_LDFLAGS $CUDA_LIBS"
+       # At one time, also included -lcufft
+       CUDA_LIBS="-lcuda -lcudart"
        CUDA_PROG_EXT="-cuda"
        # For MPI programs, we may want to use CC, not NVCC. In that
        # case, we may need another lib path argument. See if we need one
@@ -145,11 +145,20 @@ if test "$enable_cuda" = "yes" ; then
 	   fi
 	   LDFLAGS="$LDFLAGSsave"
        fi
+       # MPICH may require -lmpi_gtl_cuda
+       LIBSsave=$LIBS
+       AC_SEARCH_LIBS([mpix_gtl_init],[mpi_gtl_cuda],[cudaok=yes],[cudaok=no])
+       LIBS=$LIBSsave
+       if test "$cudaok" = "yes" ; then
+           CUDA_LIBS="-lmpi_gtl_cuda $CUDA_LIBS"
+       fi
+       NVCCFLAGS="$NVCCFLAGS $CUDA_CFLAGS $CUDA_LDFLAGS $CUDA_LIBS"
 
        # May need either mpic++ or nvc++ to link, even if files compiled with
        # nvcc
        AC_SUBST(NVCC)
        AC_SUBST(NVCCFLAGS)
+       AC_SUBST(CUDA_LIBS)
        AC_DEFINE([HAVE_CUDA],[1],[Defined if CUDA can be used])
        AC_SUBST(CUDA_PROG_EXT)
     fi
@@ -368,7 +377,6 @@ AC_MSG_NOTICE([Summary of features (with CPP name):
        sched_getaffinity  $ac_cv_func_sched_getaffinity	HAVE_SCHED_GETAFFINITY
        sysctlbyname       $ac_cv_func_sysctlbyname	HAVE_SYSCTLBYNAME
        numa.h functions   $hasnuma	HAVE_NUMA_NODE_OF_CPU HAVE_NUMA_NUM_CONFIGURED_NODES
-
        hwloc              $has_hwloc	HAVE_HWLOC
        /proc/cpuinfo      $has_cpuinfo	HAVE_PROC_CPUINFO
 ])
@@ -398,16 +406,24 @@ AC_CONFIG_FILES([Makefile
 	libsrc/cart/tests/Makefile
 	libsrc/topometrics/Makefile
 	libsrc/timearray/Makefile
+        libsrc/timearray/tests/Makefile
 	src/Makefile
 	src/dttest/Makefile
+	src/dttest/tests/Makefile
 	src/hwinfo/Makefile
+	src/hwinfo/tests/Makefile
 	src/mpivars/Makefile
+	src/mpivars/tests/Makefile
 	src/pingpong/Makefile
+	src/pingpong/tests/Makefile
 	src/smptest/Makefile
+	src/smptest/tests/Makefile
 	src/stress/Makefile
+	src/stress/tests/Makefile
 	src/mpiexamples/Makefile
 	src/mpiexamples/stencil/Makefile
 	src/iotest/Makefile
+	src/iotest/tests/Makefile
 	doc/Makefile
 ])
 AC_OUTPUT

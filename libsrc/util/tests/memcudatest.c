@@ -16,10 +16,6 @@ typedef struct {
     MemObj_type mtype; /* Memory type (e.g., malloc on CPU or GPU) */
 } options_t;
 
-#if 0
-int dbg_wrank=0;
-int verbose=0;
-#endif
 CDBGDECL(DEVMEM);
 
 int getOptions(int argc, char **argv, options_t *options);

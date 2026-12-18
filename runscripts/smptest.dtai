@@ -21,8 +21,8 @@ echo "job is starting on `hostname`"
 # (Note that smptest will figure out if the processes are on the same
 # node, but relies on MPI features that might not be available for finer
 # grain distribution of processes to core.
-srun --distribution=block:cyclic --unbuffered ./smptest -ntrials 10 -ntest-info -ntest-wt 1000.0 -ntest-min 2 -pm -sizes 1:1100000\*2 -progress -nprocs 1:4,8:256\*2,288 -o smptest-data.txt > smptest-out.txt
+srun --distribution=block:cyclic --unbuffered ./smptest -ntrials 10 -ntest-info -ntest-wt 1000.0 -ntest-min 2 -pm -sizes 1:1100000\*2 -progress -nprocs 1:4,8:256\*2,288 -o smptest-data.txt -rootname smp > smptest-out.txt
 echo "starting olap test"
 # Note this test runs out of memory if all cores used. Only use up to 128 cores
-srun --distribution=block:cyclic --unbuffered ./smptest -nb -olap -olapsize 100 -ntrials 10 -ntest-info -ntest-wt 1000.0 -ntest-min 2 -pm -sizes 1:1100000\*2 -progress -nprocs 1:4,8:128\*2 -o smptest-olap-data.txt > smptest-olap-out.txt
+srun --distribution=block:cyclic --unbuffered ./smptest -nb -olap -olapsize 100 -ntrials 10 -ntest-info -ntest-wt 1000.0 -ntest-min 2 -pm -sizes 1:1100000\*2 -progress -nprocs 1:4,8:128\*2 -o smptest-olap-data.txt -rootname smp-olap > smptest-olap-out.txt
 echo "all done"

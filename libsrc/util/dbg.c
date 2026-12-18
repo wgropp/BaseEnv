@@ -33,11 +33,6 @@ static const char *arg_debugrank = "-debugrank";
 static const char *arg_debugclass = "-debugclass";
 static const char *arg_debugcalls  = "-debugcalls";
 
-#if 0
-int cvar_benv_COMM_verbose=0, cvar_COMM_indent=0;
-int cvar_benv_MEM_verbose=0, cvar_MEM_indent=0;
-#endif
-
 static void upcase(char *);
 int BENVi_DebugMatchClass(const char *name);
 
@@ -99,21 +94,6 @@ int BENV_DebugArg(int argc, char **argv, int *argcnt,
 	cvar_benv_funccall_indent = 0;
 	if (!cvar_vfp) cvar_vfp = stderr;
     }
-#if 0
-#ifndef NO_MPI_INCLUDE
-    /* FIXME: This needs to be in a separate file */
-    else if (strcmp(argv[i], arg_debugrank) == 0) {
-	i++;
-	if (i < argc) {
-	    cvar_benv_rank = atoi(argv[i]);
-	    rc = 1;
-	}
-	else {
-	    return -1;
-	}
-    }
-#endif
-#endif
     if (rc == 1) *argcnt = i;
     return rc;
 }

@@ -1,8 +1,10 @@
 bin_PROGRAMS = pingpong vectest
-pingpong_SOURCES = pingpong.c
 LDADD = ../../libbenv.la
 
-vectest_SOURCES = vectest.c
+pingpong_SOURCES = pingpong.c pingtst.c
+vectest_SOURCES = vectest.c pingtst.c
+
+SUBDIRS = tests
 
 # Automake doesn't support a conditional setting of xx_LINK.
 # Need to add something like --Wno-override inorder to (even conditionally)
@@ -11,7 +13,13 @@ vectest_SOURCES = vectest.c
 AUTOMAKE_OPTIONS=-Wno-override -Wno-syntax
 if HAVE_CUDA
 # Using libtool with nvcc is difficult. Just use a regular library
-LDADD += ../../libbenvcuda.a @CCCUDAFLAGS@ -lcuda -lcudart
+# FIXME: The library mpi_gtl_cuda is needed for MPICH support for GPU
+# direct. This may not be needed or even correct for other platforms
+# FIXME: May need to set
+#  export MPICH_GPU_SUPPORT_ENABLED=1
+# when linking programs
+#LDADD += ../../libbenvcuda.a @CCCUDAFLAGS@ -lmpi_gtl_cuda -lcuda -lcudart
+LDADD += ../../libbenvcuda.a @CCCUDAFLAGS@ @CUDA_LIBS@
 # Override the linker for pingpong (This should really be a symbol for
 # a value set by configure). See AUTOMAKE_OPTIONS above that are needed
 # to suppress warnings caused by doing this
@@ -28,10 +36,10 @@ include $(abs_top_srcdir)/Makefile.doc
 # Documentation targets
 mandoc: $(mandoc_path1) $(SOURCES)
 	$(DOCTEXT) $(DOCTEXT_MAN_OPTIONS) -mpath $(mandoc_path1) -ext 1 \
-		$(SOURCES)
+		$(abs_top_srcdir)/doc/common.txt $(SOURCES)
 htmldoc: $(htmldoc_path1) $(SOURCES)
 	$(DOCTEXT) $(DOCTEXT_HTML_OPTIONS) -mpath $(htmldoc_path1) \
-		$(SOURCES)
+		$(abs_top_srcdir)/doc/common.txt $(SOURCES)
 texdoc: $(texdoc_path1) $(SOURCES)
 	$(DOCTEXT) $(DOCTEXT_TEX_OPTIONS) -mpath $(texdoc_path1) \
-		$(SOURCES)
+		$(abs_top_srcdir)/doc/common.txt $(SOURCES)

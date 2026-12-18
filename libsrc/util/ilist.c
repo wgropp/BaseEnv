@@ -306,45 +306,6 @@ fn_fail:
     return 0;
 }
 
-#if 0
-void printcompressedlist(FILE *fp, intlistPtr lst)
-{
-#if 1
-    char *str = BENV_UtilIntListToStr(lst);
-    if (str) {
-	fputs(str,fp);
-	free(str);
-    }
-#else
-    int i;
-    while (lst) {
-	if (lst->ncopy != 1) {
-	    fprintf(fp, "%d*", lst->ncopy);
-	}
-	if (lst->kind == LIST_RANGE) {
-	    if (lst->v3 != 1) {
-		fprintf(fp, "%d:%d:%d", lst->v1, lst->v2, lst->v3);
-	    }
-	    else {
-		fprintf(fp, "%d:%d", lst->v1, lst->v2);
-	    }
-	}
-	else if (lst->kind == LIST_ARRAY) {
-	    fprintf(fp, "%d", lst->vals[0]);
-	    for (i=1; i<lst->v1; i++) {
-		fprintf(fp, ",%d", lst->vals[i]);
-	    }
-	}
-	else {
-	    fprintf(stderr, "Panic! unrecognized list type!\n");
-	}
-	lst = lst->next;
-	if (lst) fputc(',',fp);
-    }
-#endif
-}
-#endif
-
 /*@
   BENV_UtilFreeIntList - Free an intlist object
 
@@ -364,20 +325,6 @@ int BENV_UtilFreeIntList(intlistPtr lst)
     }
     return 0;
 }
-
-#if 0
-/* TEMP for debugging */
-void ilistprint(FILE *fp, intlistPtr lst)
-{
-    if (!lst) {
-	fprintf(fp, "lst is NULL!\n");
-    }
-    else {
-	fprintf(fp, "kind = %d, v1,v2,v3,ncopy = %d,%d,%d,%d\n",
-		lst->kind, lst->v1, lst->v2, lst->v3, lst->ncopy);
-    }
-}
-#endif
 
 /*@ BENV_UtilIntListIsSimple - Determine if an intlist has only a single value
 

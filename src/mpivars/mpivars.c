@@ -84,12 +84,17 @@ Synopsis:
   mpiexec -n 1 ./mpivars
 
 Command Line Options:
-+ --nodesc - Do not show the descriptions of variables or events
-. --novalue - Do not show the values of variables
-- -o name - File name for output; stdout by default
++ \-\-nodesc - Do not show the descriptions of variables or events
+. \-\-novalue - Do not show the values of variables
+- \-o name - File name for output; stdout by default
 
 Notes:
-
+This program will output the available control and performance variables.
+Some MPI implementations may define control and performance variables
+only when some MPI routines are included in the executable, e.g.,
+called from the program. This program may be built with
+'INIT_MPI_SUBSYSTEMS' defined, which will include calls to
+'MPI_Win_create" and 'MPI_File_open'.
   D*/
 int main(int argc, char *argv[])
 {

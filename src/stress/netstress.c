@@ -16,10 +16,6 @@
 #include "benvdbg.h"
 
 CDBGDECL(NETSTRESS);
-#if 0
-static int verbose = 0;
-static int dbg_wrank = -1;
-#endif
 
 typedef struct {
     int verbose;     /* Provide more information about the operation of code */
@@ -85,6 +81,9 @@ void endProgress(void);
 
 #define NPATTERNS 12
 
+/*D netstress - Test interprocess communication, with focus on stressing the network
+
+  D*/
 int main(int argc, char **argv)
 {
     int i;
@@ -105,9 +104,6 @@ int main(int argc, char **argv)
     MPI_Init(&argc, &argv);
     MPI_Comm_size(MPI_COMM_WORLD, &wsize);
     MPI_Comm_rank(MPI_COMM_WORLD, &wrank);
-#if 0
-    dbg_wrank = wrank;
-#endif
 
     /* Command line arguments */
     getOptions(argc, argv, &options);
@@ -141,11 +137,7 @@ int main(int argc, char **argv)
        smptest uses BENV_NodeGetComms, followed by a routine for just
        smptest, getPartners, that communicates the corresponding partners.
     */
-#if 0
-    BENV_NodeGetComms(MPI_COMM_WORLD, hw, MAX_HW_DEPTH, &hwdepth);
-#else
     BENV_HwdescGetDescGeneral(MPI_COMM_WORLD, BENV_HWDESC_USE_ALL, 0, &hwc);
-#endif
     /* For a first pass, can use the leaders in MPI_COMM_WORLD for the nodes
        as the possible partners. If need more processes per node, then will
        need to communicate them to all processes */

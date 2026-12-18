@@ -1,5 +1,6 @@
+/* -*- Mode: C; c-basic-offset:4 ; -*- */
 /*
- * Copyright (C) by University of Illinois 2022
+ * Copyright (C) by University of Illinois 2026
  */
 #include "benvconf.h"
 #include <stdlib.h>
@@ -288,13 +289,6 @@ typedef enum { STATE_READINT, STATE_CHECKRANGE, STATE_CHECKSTRIDE,
 	       STATE_READSPLIT } parsestate_t;
 typedef enum { LIST_UNKNOWN, LIST_ELEMENT, LIST_ARITH, LIST_MULT,
 	       LIST_MULT_DELTA } numlist_t;
-
-/* If meganotmebi, then 1k = 1000, not 1024 (1ki). Because many often
-   assume that k = 1024 and m = 1024*1024, this is selectable. The default
-   is to keep these distinct */
-#if 0
-static int meganotmebi=1;
-#endif
 
 /*@ BENV_ScanScaledInt - Read an int from a string, which may be follwed a modifier for k or m
 

@@ -9,7 +9,11 @@
 extern "C" {
 #endif
 
+/*E MemObj_type - Type of a memory object, based on what programming system it uses
+  E*/
 typedef enum { MEMOBJ_MALLOC, MEMOBJ_CUDA, MEMOBJ_HIP } MemObj_type;
+/*S MemObj_t - Structure holding information about device memory
+  S*/
 typedef struct memobj {
     void *memptr;
     MemObj_type t;

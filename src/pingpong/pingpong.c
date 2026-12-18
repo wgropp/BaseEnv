@@ -10,9 +10,11 @@
 #include "tarray.h"
 #include "benvmem.h"
 #include "hwdescnew.h"
+#include "pingtst.h"
 
 typedef struct {
     int verbose;     /* Provide more information about the operation of code */
+    int progress;    /* If true, show progress while running tests */
 //    int printMap;    /* Print the mapping of processes to the topology */
     int printNtest;
     int nMsgSizes;   /* Number of message sizes provided */
@@ -26,18 +28,36 @@ typedef struct {
     const char *outName;   /* Name for output file.  If null, use stdout */
     const char *outRawName; /* Name for output of raw date. If null, no output */
 //    const char *mapname;   /* Name for output of process map */
+    TAPlotInfo *taparms;
 } options_t;
 
 int getOptions(int argc, char **argv, options_t *options);
 void printUsage(void);
-void checkData(options_t *options, MemObj_t *morecv, int, int, int,
-	       long msglen);
-void printDoubleArray(FILE *fp, const double *mem, int n);
-void reportOnErrorValue(MemObj_t *mo, int rc, long msglen, int trial);
 
 /* Working file for example code that performs pingpong communication
    that might use memory in annother device (accelerator)
 */
+/*D pingpong - A simple pingpong communication test that can use GPU memory
+
+Command line options:
++ -sizes - Message sizes to use in testing. Can be a range, list, or arithmetic
+ or geometric series
+. -ntrials n - Number of times to repeat each test
+. -v - Turn on verbose messaging. Multiple '-v' options increase verbosity
+. -progress - Show progress while running test
+. -check - Check that the data is correctly received
+. -checkonhost - Move data from device to host and then check that the data
+                has been correctly received
+. -o filename - Send output to the named file
+. -oraw filename - Send the raw data to the named file
+- -help or -usage - Print this information and exit
+
+.N ntestoptions
+.N taplotoptions
+.N hwdescoptions
+.N memoptions
+
+  D*/
 int main(int argc, char **argv)
 {
     int provided, wrank, srcrank, destrank;
@@ -45,6 +65,7 @@ int main(int argc, char **argv)
     options_t options;
     MemObj_t *mosend, *morecv;
     TActx *ta;
+    hwdescCtx *hwc;
 
     /* Initialize MPI */
     MPI_Init_thread(&argc, &argv, MPI_THREAD_FUNNELED, &provided);
@@ -52,6 +73,12 @@ int main(int argc, char **argv)
 
     /* Create and initialize ntest count */
     options.ntestctx = BENV_NtestInit(MPI_COMM_WORLD);
+
+    /* Set default hwparms */
+    options.hwparms.policy   = 0;
+    options.hwparms.nnobj    = 1;
+    options.hwparms.nobjs[0] = 2;
+    options.hwparms.printMap = 0;
 
     /* Process command line */
     getOptions(argc, argv, &options);
@@ -62,20 +89,38 @@ int main(int argc, char **argv)
     srcrank  = 0;
     destrank = 1;
     if (options.hwparms.printMap) {
-#ifdef USE_OLD
-	BENV_HwdescPrintInfo(options.hwparms.mapname, 0);
-#else
-	fprintf(stderr, "printmat not supported!\n");
-	/* This should really set a flag, then get the hwdescCtx, then
-	   do a print all */
-#endif
+	int flag = BENV_HWDESC_USE_ALL;
+	int rc;
+	FILE *mfp;
+	printf("printmap code\n");
+
+	if (options.verbose)
+	    BENV_HwdescCvarSet("debug", 1);
+	BENV_HwdescCvarInit();
+	rc = BENV_HwdescGetDescGeneral(MPI_COMM_WORLD, flag, &options.hwparms,
+				       &hwc);
+	if (hwc->collinfo[0].objcomm == MPI_COMM_NULL) {
+	    printf("Panic! NULL comm in hwc[0]!\n");
+	}
+	else {
+	    for (int j=0; j<hwc->nlevel; j++) {
+		if (hwc->collinfo[j].objcomm == MPI_COMM_NULL) {
+		    printf("Panic! NULL comm in hwc->collinfo[%d]!\n", j);
+		    fflush(stdout);
+		}
+	    }
+	    mfp = fopen(options.hwparms.mapname, "w");
+	    BENV_HwdescPrintAll(mfp, hwc->collinfo[0].objcomm, hwc, 0);
+	    fclose(mfp);
+	}
+	/* FIXME: where do we free hwc? */
     }
 
     /* Any device initialization for the given memory type */
     BENV_MemDeviceInit(options.mtype);
 
     /* Create and initialize timing data */
-    ta = BENV_TAInit(1, options.nMsgSizes, options.nTrials);
+    ta = BENV_TAInit3(1, options.nMsgSizes, options.nTrials);
 
     /* Allocate largest memory objects (send and recv) */
     maxlenbytes = options.msgsizes[options.nMsgSizes-1] * sizeof(double);
@@ -91,6 +136,7 @@ int main(int argc, char **argv)
        the first run (trial -1) takes significantly longer than the
        subsequent runs */
     for (int trial=-1; trial<options.nTrials; trial++) {
+	if (options.progress) fprintf(stdout, "Trial %d\n", trial);
 	for (int lidx=0; lidx<options.nMsgSizes; lidx++) {
 	    long msglen;
 	    int  ntest;
@@ -123,7 +169,8 @@ int main(int argc, char **argv)
 	    t0 = MPI_Wtime() - t0;
 
 	    /* Option to check values in receive buffer */
-	    checkData(&options, morecv, srcrank, destrank, trial, msglen);
+	    checkData(options.checkData, options.checkOnHost, 0, 1, morecv,
+		      srcrank, destrank, trial, msglen);
 
 	    /* Save ntest info (keep only the largest time) */
 	    BENV_NtestSaveInfo(options.ntestctx, lidx, ntest, t0);
@@ -150,18 +197,12 @@ int main(int argc, char **argv)
 	}
 
 	outfp = fopen(options.outName, "w");
-	double *q = (double *)malloc(options.nMsgSizes*5*sizeof(double));
-	int offset =0;
-	for (int lidx=0; lidx<options.nMsgSizes; lidx++) {
-	    BENV_TAFindQuartiles(options.nTrials, 1, ta->data + offset, q + 5*lidx);
-	    offset += options.nTrials;
-	}
-	BENV_TAPrintCandlestickData(outfp, options.nMsgSizes, options.msgsizes,
-				    q);
-	free(q);
+	BENV_TAEasyOutput(ta, options.taparms, outfp,
+			  BENV_TA_MIN, 1,
+			  options.msgsizes, "MPI Pingpong Performance",
+			  "Size (doubles)", "Time (sec)", 1, 1,
+			  0, 0, "Doubles", 0);
 
-	/* ? gnuplot instructions? */
-	/* */
 	if (options.printNtest) {
 	    /* Query: to a separate file? */
 	    BENV_NtestPrintInfo(outfp, options.ntestctx, options.nMsgSizes,
@@ -172,6 +213,7 @@ int main(int argc, char **argv)
 
     /* Free objects and exit */
     BENV_TAFree(ta);
+    BENV_TAPlotFree(options.taparms);
     BENV_MemFree(mosend);
     BENV_MemFree(morecv);
 
@@ -181,9 +223,13 @@ int main(int argc, char **argv)
 int getOptions(int argc, char **argv, options_t *options)
 {
     /* Set defaults */
+    options->taparms  = BENV_TAPlotInit();
+    options->taparms->terminalname = strdup("pdf");
+
     options->verbose       = 0;
 //    options->printMap      = 0;
 //    options->mapname       = 0;
+    options->progress      = 0;
     options->nTrials       = 10;
     options->nMsgSizes     = 0;
     options->msgsizes      = 0;
@@ -202,8 +248,10 @@ int getOptions(int argc, char **argv, options_t *options)
 	BENV_ARGCHECK(rc,"error in ntest options",return 1);
 	rc = BENV_MemArg(argc, argv, &i, 0, &options->mtype);
 	BENV_ARGCHECK(rc,"error in memobj options",return 1);
-	rc = BENV_HwdescArg(argc, argv, &i, 0, &options->hwparms);
+	rc = BENV_HwdescArg(argc, argv, &i, "-hw", &options->hwparms);
 	BENV_ARGCHECK(rc,"error in hwdesc options",return 1);
+	rc = BENV_TAPlotArg(argc, argv, &i, 0, options->taparms);
+	BENV_ARGCHECK(rc,"error in taplot options",return 1);
 
 	if      (strcmp(argv[i], "-v") == 0)  {
 	    /* This allows multiple -v options to set higher levels of
@@ -258,6 +306,7 @@ int getOptions(int argc, char **argv, options_t *options)
 	    printUsage();
 	    return 1;
 	}
+	else if (strcmp(argv[i], "-progress") == 0) options->progress = 1;
 	else {
 	    int wrank;
 	    MPI_Comm_rank(MPI_COMM_WORLD, &wrank);
@@ -286,9 +335,6 @@ void printUsage(void)
 {
     fprintf(stderr, "\
 pingpong - Test MPI communication from CPU and GPUs\n");
-    BENV_NtestArgPrintUsage(stderr, 0);
-    BENV_MemArgPrintUsage(stderr, 0);
-    BENV_HwdescArgPrintUsage(stderr, 0, -1);
     fprintf(stderr, "\
  -v - Set verbose output\n\
  -check - Check that the data is correctly received\n\
@@ -300,79 +346,7 @@ pingpong - Test MPI communication from CPU and GPUs\n");
  -o filename - Send output to the named file\n\
  -oraw filename - Send the raw data to the named file\n\
  -help or -usage - Print this information\n");
-}
-
-/* Temp for debugging */
-void printDoubleArray(FILE *fp, const double *mem, int n)
-{
-    for (int i=0; i<n; i++) {
-	fprintf(fp, "%e, ", mem[i]);
-    }
-    fputc('\n', fp);
-}
-
-/* Check the received data is correct */
-void checkData(options_t *options, MemObj_t *morecv, int srcrank, int destrank,
-	       int trial, long msglen)
-{
-    int wrank, lstart, rc=0;
-
-    MPI_Comm_rank(MPI_COMM_WORLD, &wrank);
-
-    /* Ignore ranks without data */
-    if (wrank != srcrank && wrank != destrank) return;
-
-    /* Handle options of where the check is performed */
-    if (wrank == srcrank) lstart = destrank;
-    else                  lstart = srcrank;
-    /* Allow both check on device and check on host */
-    if (options->checkData) {
-	/* Check against the other process */
-	rc = BENV_MemCheckValue1D(morecv, 2*msglen, lstart*msglen, 0,
-				  msglen, 0.0, 1.0);
-	if (rc > 0) {
-	    fprintf(stderr, "Error found in check on device:\n");
-	    reportOnErrorValue(morecv, rc, msglen, trial);
-	}
-    }
-    if (options->checkOnHost) {
-	rc = BENV_MemCheckValue1DWithHost(morecv, 2*msglen, lstart*msglen, 0,
-					  msglen, 0.0, 1.0);
-	if (rc > 0) {
-	    fprintf(stderr, "Error found in check on host:\n");
-	    reportOnErrorValue(morecv, rc, msglen, trial);
-	}
-    }
-}
-
-void reportOnErrorValue(MemObj_t *mo, int rc, long msglen, int trial)
-{
-    int low, nval, wrank;
-    double *lmem;
-
-    MPI_Comm_rank(MPI_COMM_WORLD, &wrank);
-    fprintf(stderr, "For msglen = %ld and trial = %d\n",
-	    msglen, trial);
-    fprintf(stderr, "[%d] recv buffer value incorrect at %d\n",
-	    wrank, rc - 1);
-    low = rc-3;
-    if (low < 0) low = 0;
-    nval = 7;
-    if (low+nval > msglen) nval = msglen-low;
-    /* Need to copy memory if on device */
-    if (mo->t != MEMOBJ_MALLOC) {
-	lmem = (double *)malloc(nval * sizeof(double));
-	mo->memfromdev(lmem, (double*)(mo->memptr) + low,
-		       nval*sizeof(double));
-    }
-    else {
-	lmem = (double *)(mo->memptr) + low;
-    }
-    for (int i=low; i<low+nval; i++)
-	fprintf(stderr, "mem[%d]\t", i);
-    fputc('\n', stderr);
-    printDoubleArray(stderr, lmem, nval);
-    if (mo->t != MEMOBJ_MALLOC) {
-	free(lmem);
-    }
+    BENV_NtestArgPrintUsage(stderr, 0);
+    BENV_MemArgPrintUsage(stderr, 0);
+    BENV_HwdescArgPrintUsage(stderr, 0, -1);
 }

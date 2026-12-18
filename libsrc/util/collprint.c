@@ -1,3 +1,8 @@
+/* -*- Mode: C; c-basic-offset:4 ; -*- */
+/*
+ * Copyright (C) by University of Illinois 2026
+ */
+
 /* Collective Print routines.
    These check for common strings and for patterns in integers, combining
    output into simpler, more consise output (with an option to not combine
@@ -13,9 +18,6 @@
 #include "benvmpiutil.h"
 
 CDBGFCALLDECL;
-
-/* TEMP for debugging */
-//void ilistprint(FILE *fp, intlistPtr lst);
 
 /* All routines are collective. */
 
@@ -68,18 +70,11 @@ int BENV_CollPrintInt(FILE *fp, MPI_Comm comm, int croot, int v)
 	if (!varr) {return 0;}
     }
     else varr = 0;
-//    printf("Gathering data...\n"); fflush(stdout);
     MPI_Gather(&v, 1, MPI_INT, varr, 1, MPI_INT, croot, comm);
-//    printf("Gathered data\n"); fflush(stdout);
     if (crank == croot) {
 	intlistPtr ilist;
 	char *lstr;
-//	printf("About to create intlist with %d ints starting with %d\n",
-//	       csize, varr[0]); fflush(stdout);
 	ilist = BENV_UtilCompressIntList(csize, varr, 0);
-//	printf("ilist is: ");
-//	ilistprint(stdout, ilist);
-//	fflush(stdout);
 	/* Check for simple list */
 	rc = BENV_UtilIntListIsSimple(ilist, &val, &nc);
 	if (rc == 0 && nc == csize) {
@@ -100,11 +95,8 @@ int BENV_CollPrintInt(FILE *fp, MPI_Comm comm, int croot, int v)
 		fputc('\n', stderr);
 	    }
 	}
-//	printf("About to free intlist %p=%s\n", lstr, lstr); fflush(stdout);
 	BENV_UtilFreeIntList(ilist);
-//	printf("Freed intlist\n"); fflush(stdout);
 	free(varr);
-//	printf("Freed varr and lstr\n"); fflush(stdout);
     }
     CDBGFCALLEXIT;
     return 0;
@@ -137,7 +129,6 @@ int BENV_CollPrintFmt(FILE*fp, MPI_Comm comm, int croot, const char *fmt, ...)
 	return 0;
     }
 
-//    printf("About to run collprintfmt\n");
     va_start(ap,fmt);
     while (*p) {
 	char fchar;
@@ -145,12 +136,10 @@ int BENV_CollPrintFmt(FILE*fp, MPI_Comm comm, int croot, const char *fmt, ...)
 	size_t slen;
 	char *sval, *p1;
 	/* Skip string until we find a format specifier */
-//	printf("Looking for next arg starting at %s\n", p);
 	cp = p;
 	while (*cp && *cp != '%') cp++;
 	/* Process the string so far */
 	slen = cp - p;
-//	printf("Slen = %d\n", (int)slen); fflush(stdout);
 	if (slen > 0) {
 	    curstr = (char *)malloc((slen + 1)*sizeof(char));
 	    if (!curstr) {}
@@ -158,7 +147,6 @@ int BENV_CollPrintFmt(FILE*fp, MPI_Comm comm, int croot, const char *fmt, ...)
 	    /* Copy to curstr and advance p */
 	    while (p < cp) *p1++ = *p++;
 	    *p1 = 0;
-//	printf("Calling collprintstr with :%s:\n", curstr); fflush(stdout);
 	    rc = BENV_CollPrintStr(fp, comm, croot, curstr);
 	    if (rc) goto fn_end;
 	    if (curstr) {
@@ -166,62 +154,30 @@ int BENV_CollPrintFmt(FILE*fp, MPI_Comm comm, int croot, const char *fmt, ...)
 		curstr = 0;
 	    }
 	}
-//	printf("Remaining string is %s\n", p); fflush(stdout);
 
 	/* Process the format character (if any) */
 	fchar = 0;
 	if (*p == '%') {
 	    fchar = *++p;
 	    if (*p) p++;
-//	    printf("Found format specifier %c\n", fchar);
 	}
-//	printf("Jumping on fchar = %d(%c)\n", fchar, fchar ? fchar : 'N');
+
 	switch (fchar) {
-	case 0: /*printf("fchar null\n");*/ break;
+	case 0: break;
 	case 's':
 	    sval = va_arg(ap, char *);
 	    rc = BENV_CollPrintStr(fp, comm, croot, sval);
 	    if (rc) goto fn_end;
-#if 0
-	    ncurstr = (char *)malloc(strlen(curstr) + cp-p+1 + strlen(sval)+1);
-	    p1 = ncurstr;
-	    p2 = curstr;
-	    while (p2 && *p2) *p1++ = *p2++;
-	    while (p < cp) *p1++ = *p++;
-	    while (sval && *sval) *p1++ = *sval++;
-	    *p1 = 0;
-	    if (curstr) free(curstr);
-	    curstr = ncurstr;
-#endif
 	    break;
 	case 'd':
 	    /* FIXME: doesn't handle the string before the %d */
 	    ival = va_arg(ap,int);
-//	    printf("Handling %%d with value %d\n", ival);
-#if 0
-	    if (curstr) {
-		rc = BENV_CollPrintStr(fp, comm, croot, curstr);
-		free(curstr);
-		curstr = 0;
-		if (rc) goto fn_end;
-	    }
-#endif
 	    rc = BENV_CollPrintInt(fp, comm, croot, ival);
 	    if (rc) goto fn_end;
 	    break;
 	default: break;
 	}
-//	printf("p = %p, value is %d(%c)\n", p, *p, *p); fflush(stdout);
-//	p = cp+1;
     }
-#if 0
-    if (curstr) {
-	rc = BENV_CollPrintStr(fp, comm, croot, curstr);
-	free(curstr);
-	curstr = 0;
-	if (rc) goto fn_end;
-    }
-#endif
 fn_end:
     va_end(ap);
     CDBGFCALLEXIT;

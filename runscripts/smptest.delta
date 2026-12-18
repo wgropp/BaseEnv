@@ -15,8 +15,12 @@
 module reset # use default
 module list  # job documentation and metadata
 echo "job is starting on `hostname`"
+date
 # add --unbuffered to srun if -progress used with smptest
-srun --unbuffered ./smptest -ntrials 10 -ntest-info -ntest-wt 1000.0 -ntest-min 2 -pm -sizes 1:1100000\*2 -progress -nprocs 1:4,8:128\*2 -o smptest-data.txt > smptest-out.txt
+#srun  ./smptest -ntrials 10 -ntest-info -ntest-wt 1000.0 -ntest-min 2 -pm -sizes 1:1100000\*2 -progress -nprocs 1:4,8:16\*2 -o smptest-data.txt -rootname smp > smptest-out.txt 2>smptest-err.txt
+srun --unbuffered ./smptest -ntrials 10 -ntest-info -ntest-wt 1000.0 -ntest-min 2 -pm -sizes 1:1100000\*2 -progress -nprocs 1:4,8:128\*2 -o smptest-data.txt -rootname smp > smptest-out.txt 2>smptest-err.txt
 echo "starting olap test"
-srun --unbuffered ./smptest -nb -olap -olapsize 100 -ntrials 10 -ntest-info -ntest-wt 1000.0 -ntest-min 2 -pm -sizes 1:1100000\*2 -progress -nprocs 1:4,8:128\*2 -o smptest-olap-data.txt > smptest-olap-out.txt
+date
+srun --unbuffered ./smptest -nb -olap -olapsize 100 -ntrials 10 -ntest-info -ntest-wt 1000.0 -ntest-min 2 -pm -sizes 1:1100000\*2 -progress -nprocs 1:4,8:128\*2 -o smptest-olap-data.txt -rootname smp-olap > smptest-olap-out.txt 2>smptest-olap-err.txt
 echo "all done"
+date

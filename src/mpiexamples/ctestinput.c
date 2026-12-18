@@ -19,11 +19,11 @@ void writeTupleValue(FILE *fp, int ndims, int sizes[], ordertype order);
 /*D ctestinput - Create an input dataset of a Cartesian mesh
 
 Command Line Arguments:
-+ --dims - Set the number of dimensions. 2 by default
-. --sizes n1 ... - Set the size of the mesh. Must come after '--dims n'
-. --fortran-order - Use Fortran order (leftmost index varies fastest) for mesh
-. --coord-tuple - The output in in tuples. Default is by index (see notes)
-- --fname filename - File name for output. mesh.bin by default
++ \-\-dims - Set the number of dimensions. 2 by default
+. \-\-sizes n1 ... - Set the size of the mesh. Must come after '--dims n'
+. \-\-fortran\-order - Use Fortran order (leftmost index varies fastest) for mesh
+. \-\-coord\-tuple - The output in in tuples. Default is by index (see notes)
+- \-\-fname filename - File name for output. mesh.bin by default
 
 Notes:
 This writes a file containing integers, representing the coordinates of

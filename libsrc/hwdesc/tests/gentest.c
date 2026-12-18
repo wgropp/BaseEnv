@@ -1,3 +1,8 @@
+/* -*- Mode: C; c-basic-offset:4 ; -*- */
+/*
+ * Copyright (C) by University of Illinois 2026
+ */
+
 /* Test of the generic hw description routines */
 
 #include <stdio.h>

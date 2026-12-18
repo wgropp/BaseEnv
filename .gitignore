@@ -90,6 +90,10 @@ src/stress/netstress
 *.sh.log
 test-suite.log
 
+# Graphics (TAPlot) output
+*.cmd
+*.dat
+
 # Generated Documentation
 # See also doc/.gitignore
 www/

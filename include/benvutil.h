@@ -9,6 +9,13 @@ typedef struct intarray *intarrayPtr;
 
 /* Error messages (print or save) */
 /* TODO: Provide way to suppress printing and save message */
+/*M BENV_ERRMSGV - Output a Base Env error message to stderr
+
+Synopsis:
+    BENV_ERRMSGV(const char *fmt, args)
+
+where 'args' are parameters matching the format specifiers in 'fmt'
+  M*/
 #define BENV_ERRMSGV(...) do {\
     fprintf(stderr, "%s: ", __func__);\
     fprintf(stderr, __VA_ARGS__); fputc('\n', stderr);fflush(stderr);	\
@@ -31,6 +38,12 @@ void BENV_PrintRunInfo(FILE *fp, int argc, char **argv);
 /* Print a vector as a list of values (a tuple) */
 void BENV_PrintIntTuple(FILE *fp, int n, const int vals[], int withEOL);
 void BENV_PrintIntList(FILE *fp, int n, const int vals[], int withEOL);
+
+/* Print a 2d array */
+/* TEMP: Do we want to add an optional slice specification?
+*/
+int BENV_UtilPrintDouble2D(FILE *fp, int nrows, int ncols, const char *fmt,
+			   int transpose, int *rowlabel, double *arr);
 
 /* Convert command line argument into a value */
 int BENV_ArgGetint(int i, int argc, char **argv, int *val);
@@ -58,7 +71,7 @@ int BENV_DebugIntFromEnv(const char *rootname, const char *subname,
 Input Parmaeters:
 + rc - A return code from routines such as BENV_DebugArg
 . msg - A message string to print if rc is -1
-. erraction - A command to execute if rc is -1
+- erraction - A command to execute if rc is -1
 
 Synopsis:
 void BENV_ARGCHECK(int rc, const char *msg, statement)
@@ -97,5 +110,8 @@ intlistPtr BENV_UtilIntArrayToIntList(intarrayPtr iarr);
 void BENV_UtilFreeIntArray(intarrayPtr iarr);
 int BENV_UtilIntArrayLen(intarrayPtr iarr);
 
+/* Miscellaneous argument debug support */
+int BENV_FactorArgDebug(int argc, char **argv, int *argcnt,
+			const char *prefix);
 
 #endif

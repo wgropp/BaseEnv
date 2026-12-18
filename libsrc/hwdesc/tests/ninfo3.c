@@ -1,3 +1,7 @@
+/* -*- Mode: C; c-basic-offset:4 ; -*- */
+/*
+ * Copyright (C) by University of Illinois 2026
+ */
 #include "benvconf.h"
 #include <stdio.h>
 #include <stdlib.h>
