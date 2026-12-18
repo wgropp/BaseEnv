@@ -17,7 +17,7 @@ int MPIX_Nodecart_create(MPI_Comm comm_old, int ndims, const int dims[],
 
 /* Not a replacement routine, but available to users that already have
    information on the hw hierarchy for comm */
-typedef struct cartHierarchy *cartH_t;
+typedef struct cartHierarchyNew *cartH_t;
 int MPIX_Nodecart_create_from_hierarchy(MPI_Comm comm,
 					const hwdescCtx *hwc,
 					int ndims, int dims[],
