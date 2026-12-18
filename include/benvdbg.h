@@ -48,6 +48,7 @@ extern int cvar_benv_rank, cvar_benv_wrank;
 #define CDBGCMD(_class,_detail,_cmd) do {\
     if (cvar_benv_##_class##_verbose >= _CVAR_VERBOSITY_##_detail && \
 	(cvar_benv_rank == -1 || cvar_benv_rank == cvar_benv_wrank)) {	\
+        if (!cvar_vfp) cvar_vfp = stderr;\
 	_cmd;}} while(0)
 #define CDBGPUSH(_class) \
     cvar_##_class##_indent++
