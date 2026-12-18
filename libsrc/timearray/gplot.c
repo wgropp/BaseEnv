@@ -310,9 +310,6 @@ TAPlotInfo *BENV_TAPlotInit(void)
 	parms->plotstr      = (const char **)malloc(parms->maxplotstr*sizeof(const char *));
 	parms->maxdatalabels = 16;
 	parms->ndatalabels   = 0;
-#if 0
-	parms->dataylabels   = (const char **)malloc(parms->maxdatalabels*sizeof(const char *));
-#endif
 	parms->dataxlabel    = 0;
 	parms->linelegends   = (const char **)malloc(parms->maxdatalabels*sizeof(const char *));
     }
@@ -550,17 +547,8 @@ int BENV_TAPlotAddLinePlot(TAPlotInfo *parms, int nval, const int *xval,
     /* Add the data to the data file */
     if (parms->dfcurindex >= 0) fputs("\n\n", parms->dfp);
     CDBGV(TAPLOT,BASIC,"Adding %d data for line plot\n", nval);
-#if 0
-    if ((linelegend || dataylabel) &&
-	(parms->dataxlabel || parms->chartxlabel)) {
-	fprintf(parms->dfp, "#%s\t%s\n",
-		parms->dataxlabel ? parms->dataxlabel : parms->chartxlabel,
-		dataylabel ? dataylabel : linelegend);
-    }
-#else
     createdataheader(parms, 1, &dataylabel, &linelegend);
 
-#endif
     for (i=0; i<nval; i++)
 	fprintf(parms->dfp, "%d\t%e\n", xval[i], yval[i]);
     parms->dfcurindex++;
@@ -842,49 +830,17 @@ int BENV_TAPlotAddMultilinePlot(TAPlotInfo *parms, int nrows, int ncols,
 	fputs("\n\n", parms->dfp);
     }
     parms->dfcurindex++;
-    /* Add header */
-#if 0
-    if (parms->dataylabels && ! parms->dataxlabel) {
-	fprintf(stderr, "WARNING: parms->dataxlabel NULL but parms->dataylabels is not NULL!\n");
-	/* A warning, not an error, so we continue */
-    }
-#endif
 
     /* Use chart labels for data labels if not provided */
     createdatalabels(parms);
 
     createdataheader(parms, ncols, dataylabels, linelegends);
-#if 0
-    if (parms->dataxlabel) {
-	fprintf(parms->dfp, "#%s\t", parms->dataxlabel);
-	if (dataylabels) {
-	    for (int i=0; i<ncols; i++) {
-		if (dataylabels[i])
-		    fprintf(parms->dfp, "%s\t", dataylabels[i]);
-	    }
-	}
-	else if (linelegends) {
-	    for (int i=0; i<ncols; i++) {
-		if (linelegends[i])
-		    fprintf(parms->dfp, "%s\t", linelegends[i]);
-	    }
-	}
-	fputc('\n', parms->dfp);
-    }
-#endif
     BENV_UtilPrintDouble2D(parms->dfp, nrows, ncols, fmt, transpose,
 			   rowlabel, arr);
 
     /* Add plot commands */
-#if 1
     //logscale added when plot command output
-#else
-    if (parms->xaxisscale || parms->yaxisscale) {
-	fprintf(parms->cmdfp, "set logscale %s%s\n",
-		parms->xaxisscale ? "x" : "", parms->yaxisscale ? "y" : "");
-    }
-#endif
-#if 1
+
     for (int i=0; i<ncols; i++) {
 	int cmdlen;
 	char *cmd;
@@ -912,29 +868,7 @@ int BENV_TAPlotAddMultilinePlot(TAPlotInfo *parms, int nrows, int ncols,
 	parms->plotstr[parms->nplotstr] = cmd;
 	parms->nplotstr++;
     }
-#else
-    fprintf(parms->cmdfp, "plot '%s' ", parms->datafname);
-    /* We don't know whether there will be additional data sets added,
-       and gnuplot's default is *not* "index 0" */
-//    if (parms->dfcurindex > 0) {
-	fprintf(parms->cmdfp, "index %d ", parms->dfcurindex);
-//    }
-    for (int i=0; i<ncols; i++) {
-	if (i > 0) {
-//	    if (parms->dfcurindex > 0)
-		fprintf(parms->cmdfp, "'' index %d ", parms->dfcurindex);
-//	    else
-//		fputs("'' ", parms->cmdfp);
-	}
-	fprintf(parms->cmdfp, "using 1:%d with lines", i+2);
-	if (linelegends && linelegends[i])
-	    fprintf(parms->cmdfp, " title '%s'", linelegends[i]);
-	else
-	    fputs(" notitle", parms->cmdfp);
-	if (i < ncols-1) fputs(", ", parms->cmdfp);
-	else             fputc('\n', parms->cmdfp);
-    }
-#endif
+
 fn_exit:
     CDBGFCALLEXIT;
     return rc;
@@ -969,16 +903,9 @@ int BENV_TAPlotFree(TAPlotInfo *parms)
     }
     if (parms->linelegends) {
 	for (int i=0; i<parms->ndatalabels; i++) {
-#if 0
-	    if (parms->dataylabels[i])
-		free((char *)parms->dataylabels[i]);
-#endif
 	    if (parms->linelegends[i])
 		free((char*)parms->linelegends[i]);
 	}
-#if 0
-	free(parms->dataylabels);
-#endif
 	free(parms->linelegends);
     }
     if (parms->dataxlabel) free((char *)parms->dataxlabel);
@@ -1223,12 +1150,6 @@ static int createdatalabels(TAPlotInfo *parms)
     if (parms->chartxlabel && !parms->dataxlabel) {
 	parms->dataxlabel = strdup(parms->chartxlabel);
     }
-#if 0
-    for (int i=0; i<parms->ndatalabels; i++) {
-	if (parms->linelegends[i] && !parms->dataylabels[i])
-	    parms->dataylabels[i] = strdup(parms->linelegends[i]);
-    }
-#endif
     return 0;
 }
 
