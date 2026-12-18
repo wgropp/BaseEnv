@@ -7,8 +7,8 @@
 #include <string.h>
 #include <ctype.h>
 #include <time.h>
-//#include "mpi.h"
 #include "benvutil.h"
+#include "arrindex.h"
 
 static void upcase(char *);
 
@@ -21,7 +21,9 @@ void BENVi_MallocErr(const char *item, size_t len, const char *basetype)
     fprintf(stderr, "Unable to allocate %ld of %s for %s\n",
 	    (long)len, basetype, item);
     fflush(stderr);
-//    MPI_Abort(MPI_COMM_WORLD, 1);
+    //    MPI_Abort(MPI_COMM_WORLD, 1);
+    // FIXME: Could add a default action that could be set depending on
+    // whether MPI is available
 }
 
 /*@
@@ -72,6 +74,64 @@ void BENV_PrintIntList(FILE *fp, int n, const int vals[], int withEOL)
     if (n > 0)
 	fprintf(fp,"%d", vals[n-1]);
     if (withEOL) fputs("\n", fp);
+}
+
+/*@ BENV_UtilPrintDouble2D - Print a 2d array of doubles with row labels
+
+Input Parameters:
++ fp - FILE for output
+. nrows,ncols - Data represents an nrows x ncols 2D array.
+. fmt - printf format to use for each element. May be null, in which case
+  '"%e\t"' is used
+. transpose - Output the transpose of the data if true. See notes.
+. rowlabel - Array of integer values to label each row on the left. See notes.
+- arr - Data to output
+
+.N returnvalue
+
+Notes:
+The data is in contiguous storage. If 'transpose' is 0 (false), the
+data is ordered as
+.n '(0,0),(0,1),...,(0,ncols-1),(1,0)...(nrows-1,ncols-1)'.
+.n
+This is column-major order. If 'transpose' is true (non-zero), the data is
+ordered as
+.n '(0,0),(0,1),...,(0,nrows-1),(1,0)...(ncols-1,nrows-1)'.
+.n
+This is row-major order.
+
+The output is by rows.
+If 'rowlabel' is non-null, then 'rowlabel[i]' will be used to label the ith row,
+starting from 0. A tab will separate the integer rowlabel from the values from
+'arr'.
+A newline is output at the end of each row (all values of the rightmost index).
+
+
+@*/
+int BENV_UtilPrintDouble2D(FILE *fp, int nrows, int ncols, const char *fmt,
+			   int transpose, int *rowlabel, double *arr)
+{
+    int row, col;
+    if (!fmt) fmt = "%e\t";
+    if (transpose) {
+	for (row=0; row<nrows; row++) {
+	    if (rowlabel) fprintf(fp, "%d\t", rowlabel[row]);
+	    for (col=0; col<ncols; col++) {
+		fprintf(fp, fmt, arr[idx2(col,row,ncols,nrows)]);
+	    }
+	    fputc('\n', fp);
+	}
+    }
+    else {
+	for (row=0; row<nrows; row++) {
+	    if (rowlabel) fprintf(fp, "%d\t", rowlabel[row]);
+	    for (col=0; col<ncols; col++) {
+		fprintf(fp, fmt, arr[idx2(row,col,nrows,ncols)]);
+	    }
+	    fputc('\n', fp);
+	}
+    }
+    return 0;
 }
 
 /*@
