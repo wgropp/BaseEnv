@@ -22,6 +22,10 @@
 #include "benvdbg.h"
 #include "benvutil.h"
 #include "benvmpiutil.h"
+#include "tarray.h"
+#include "arrindex.h"
+
+/* FIXME: Adapt to TA and TAPlot */
 
 typedef struct {
     long totalsize;          /* Total size of file to write and/or read */
@@ -44,6 +48,10 @@ typedef enum { OP_MIN, OP_AVG, OP_MAX } op_t;
 
 #define BIGVAL 1.0e10
 
+/* See arrindex.h */
+/* Note: Need to replace this use of index into timing array with the TA
+   routines */
+#if 1
 /* Array indexing for a 5-dimensional array. Set the array sizes with ind5len */
 static int _n5_0, _n5_1, _n5_2, _n5_3, _n5_4;
 #define ind5(_i0,_i1,_i2,_i3,_i4) \
@@ -55,6 +63,7 @@ static int _n2_0, _n2_1;
     (_i1 + _n2_1*(_i0))
 #define ind2len(_i0,_i1) \
     do {_n2_0=_i0; _n2_1=_i1;} while(0)
+#endif
 
 void getOptions(int, char **, options_t *);
 int runTest(MPI_Comm comm, MPI_Comm nodecomm,
@@ -102,7 +111,7 @@ Command line arguments:
                   path)
 . -outname oname - write results, such as timing data, to oname
 . -ntests n - Run each test n times
-- -usage or -help     - Generate this output
+- -usage or \-help     - Generate this output
 
 Notes:
 This program tests concurrent POSIX I/O from multiple MPI processes to a
@@ -118,6 +127,8 @@ int main(int argc, char **argv)
     double *timings, /* For a 5D array of times:
 			paths,procs,sizes,fields,tests */
 	*timingmin, *timingmax;
+    TActx *ta;       /* Timing array eventual replacement for timings */
+    int   tasizes[5];
 
     MPI_Init(&argc, &argv);
     MPI_Comm_rank(MPI_COMM_WORLD, &wrank);
@@ -193,9 +204,16 @@ int main(int argc, char **argv)
 	options.filepathslen,
 	options.numprocesseslen,
 	options.blocksizeslen,
-	2,
+	3,
 	options.ntests
 	);
+
+    tasizes[0] = options.filepathslen;
+    tasizes[1] = options.numprocesseslen;
+    tasizes[2] = options.blocksizeslen;
+    tasizes[3] = 3;
+    tasizes[4] = options.ntests;
+    ta = BENV_TAInit(5, tasizes);
 
     /* Run each test multiple times. Run in outer loop to distribute across
        other effects */
@@ -234,6 +252,9 @@ int main(int argc, char **argv)
 		    timings[ind5(n,p,b,0,t)] = testtimes[0]; /* open time */
 		    timings[ind5(n,p,b,1,t)] = testtimes[1]; /* write time */
 		    timings[ind5(n,p,b,2,t)] = testtimes[2]; /* close time */
+		    BENV_TASetVal5(ta,n,p,b,0,t,testtimes[0]);
+		    BENV_TASetVal5(ta,n,p,b,1,t,testtimes[1]);
+		    BENV_TASetVal5(ta,n,p,b,2,t,testtimes[2]);
 		    if (options.verbose && wrank == 0) {
 			printf("Times are %.2e (open), %.2e (i/o), %.2e (close)\n",
 			       testtimes[0], testtimes[1], testtimes[2]);

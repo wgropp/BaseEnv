@@ -160,13 +160,6 @@ int main(int argc, char **argv)
 	    /* Init the receive buffer so we can spot unset entries */
 	    BENV_MemInitValue1D(morecv, 2*msglen, wrank*msglen, 0, msglen,
 				-1.0, -1.0);
-#if 0
-	    if (wrank == 1) {
-		fprintf(stdout, "Send buffer init as: ");
-		printDoubleArray(stdout, mosend->memptr, msglen*options.stride);
-	    }
-#endif
-
 	    MPI_Barrier(MPI_COMM_WORLD);
 	    t0 = MPI_Wtime();
 	    for (int iter=0; iter<ntest; iter++) {
