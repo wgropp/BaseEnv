@@ -1,3 +1,7 @@
+/* -*- Mode: C; c-basic-offset:4 ; -*- */
+/*
+ * Copyright (C) by University of Illinois 2026
+ */
 #include "benvconf.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -221,42 +225,6 @@ int main(int argc, char **argv)
     hwparm.policy  = policy;
     hwparm.rank    = wrank;
     hwparm.nonnode = nonnode;
-#if 0
-    /* These must be consistent with the configuration determined */
-    // nobjs[0] == nnodes
-    /* For each of the configurations, find the number of sockets and
-       NUMA regions */
-    if (!configset) {
-	if (wrank == 0) {
-	    fprintf(ofile, "About to find socket and numa values\n");
-	    fflush(ofile);
-	}
-	for (int j=0; j<nconfl; j++) {
-	    int nobjs[3], objidx[3];
-	    for (int k=0; k<3; k++) {
-		nobjs[k]  = -1;
-		objidx[k] = -1;
-	    }
-	    /* FIXME: handle different returns for different
-	       configurations */
-	    nsocket = -1;
-	    nnuma   = -1;
-	    ncore   = -1;
-	    BENV_HwdescNodeGetSockNumaCore(hwcconfig[j], nobjs, objidx);
-	    if (nobjs[0] > 0) nsocket = nobjs[0];
-	    if (nobjs[1] > 0) nnuma   = nobjs[1];
-	    if (nobjs[2] > 0) ncore   = nobjs[2];
-	}
-	if (wrank == 0) {
-	    fprintf(ofile, "found socket=%d, numa=%d, and core=%d values\n",
-		    nsocket, nnuma, ncore);
-	    fflush(ofile);
-	}
-    }
-    hwparm.nobjs[1] = nsocket;
-    hwparm.nobjs[2] = nnuma;
-    hwparm.nobjs[3] = ncore;
-#endif
 
     /* Fillin the assignment information in all available configurations */
     if (wrank == 0) {
